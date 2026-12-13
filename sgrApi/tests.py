@@ -354,7 +354,7 @@ class Atenciones(BaseApi):
     def test_crud_completo(self):
         self.entrar('juan.perez')
         a = self.crear()
-        self.assertEqual((a['puntaje'], a['etapa'], a['clasificacion']), (1, 'Realizado', 'Atención ciudadana'))
+        self.assertEqual((a['validacion'], a['etapa'], a['clasificacion']), ('Por validar', 'Realizado', 'Atención ciudadana'))
         self.assertTrue(a['codigo'].startswith('AT-'))
         url = API + f'atenciones/{a["id"]}/'
         self.assertEqual(self.client.get(url).status_code, 200)
@@ -362,7 +362,7 @@ class Atenciones(BaseApi):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual((r.json()['descripcion'], r.json()['codigo']), ('Descripción corregida de la atención.',
                                                                          a['codigo']))
-        self.assertEqual(r.json()['puntaje'], 1)  # al editar no se cuenta a sí misma: sigue sumando
+        self.assertEqual((r.json()['validacion'], r.json()['puntaje']), ('Por validar', 0))
         self.assertEqual(self.client.delete(url).status_code, 204)
         self.assertFalse(Atencion.objects.filter(pk=a['id']).exists())
 
@@ -414,12 +414,12 @@ class Atenciones(BaseApi):
                             format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
-    def test_editar_recalcula_puntaje(self):
+    def test_editar_a_ejecutada_la_deja_por_validar(self):
         self.entrar('juan.perez')
         a = self.crear(estado=Atencion.PREPARACION)
-        self.assertEqual(a['puntaje'], 0)
+        self.assertEqual(a['validacion'], '')
         r = self.client.put(API + f'atenciones/{a["id"]}/', self.atencion(), format='json')  # pasa a Ejecutada
-        self.assertEqual((r.json()['estado'], r.json()['puntaje'], r.json()['etapa']), ('Ejecutada', 1, 'Realizado'))
+        self.assertEqual((r.json()['estado'], r.json()['validacion'], r.json()['etapa']), ('Ejecutada', 'Por validar', 'Realizado'))
 
     def test_ejecutada_no_vuelve_a_preparacion(self):
         self.entrar('juan.perez')

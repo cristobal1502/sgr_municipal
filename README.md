@@ -125,6 +125,8 @@ La IP **no está escrita en el código**: se configura en el archivo `.env` del 
    python manage.py cargar_datos_iniciales --admin-password "<clave segura>"
    ```
 4. Ejecuta con gunicorn (idealmente detrás de nginx): `gunicorn sgr.wsgi:application --bind 0.0.0.0:8000`.
+   - Las evidencias (fotos y PDF) se guardan en `media/` o en la ruta de `MEDIA_ROOT`: el usuario que ejecuta gunicorn debe poder escribir ahí, y conviene respaldarla junto con la base de datos. **No la publiques en nginx**: los archivos se entregan por la aplicación, que revisa sesión y permisos.
+   - nginx rechaza por defecto archivos de más de 1 MB: agrega `client_max_body_size 12m;` en el bloque `server`.
 5. En el **Security Group** de la EC2 abre el puerto 80/443 (o 8000 si pruebas sin nginx) y el 22 solo para tu IP. El puerto 3306 de MySQL **no** debe quedar abierto a internet.
 
 ## Roles, permisos y alcance

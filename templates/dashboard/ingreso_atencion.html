@@ -71,6 +71,12 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"/><path d="M12 11v6M9 14h6"/></svg>
       Ingreso de atención
     </a>
+    {% if sgr_puede_validar %}
+    <a class="nav-item" href="{% url 'validacion' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/></svg>
+      Validación
+    </a>
+    {% endif %}
     <a class="nav-item" href="{% url 'busqueda' %}">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
       Búsqueda / filtro
@@ -140,7 +146,7 @@
           <div class="field">
             <label for="aTelefono">Teléfono del vecino(a) <span class="required">*</span></label>
             <input type="tel" id="aTelefono" maxlength="30" placeholder="+56 9 1234 5678" autocomplete="off" data-validar="telefono" data-requerido>
-            <span class="field-hint">Sin nombre y teléfono la actividad no suma puntaje: son obligatorios.</span>
+            <span class="field-hint">Sin nombre y teléfono la actividad no se puede guardar.</span>
           </div>
           <div class="field">
             <label for="aFecha">Fecha de la actividad <span class="required">*</span></label>
@@ -151,9 +157,23 @@
 
         <div class="field-group-2">
           <div class="field">
+            <label>¿La actividad ya se realizó? <span class="required">*</span></label>
+            <div class="segmented" role="radiogroup" aria-label="¿La actividad ya se realizó?">
+              <label><input type="radio" name="aEstado" value="Ejecutada"> Sí, ya se realizó <small>queda por validar con su evidencia</small></label>
+              <label><input type="radio" name="aEstado" value="Preparación"> No, está pendiente <small>entra al tubo con un plazo</small></label>
+            </div>
+          </div>
+          <div class="field" id="campoPlazo" hidden>
             <label for="aPlazo">Plazo del compromiso</label>
             <input type="date" id="aPlazo">
             <span class="field-hint">Si no se realiza antes de esta fecha, aparece como vencida en el tubo.</span>
+          </div>
+        </div>
+
+        <div class="field-group-2">
+          <div class="field">
+            <label for="aItem">Ítem de la matriz SGR <span class="required">*</span></label>
+            <select id="aItem"></select>
           </div>
           <div class="field">
             <label class="check-inline" for="aEsDelegado">
@@ -176,20 +196,6 @@
 
         <div class="field-group-2">
           <div class="field">
-            <label for="aItem">Ítem de la matriz SGR <span class="required">*</span></label>
-            <select id="aItem"></select>
-          </div>
-          <div class="field">
-            <label>Estado de la actividad <span class="required">*</span></label>
-            <div class="segmented" role="radiogroup" aria-label="Estado de la actividad">
-              <label><input type="radio" name="aEstado" value="Ejecutada" checked> Ejecutada <small>suma puntaje</small></label>
-              <label><input type="radio" name="aEstado" value="Preparación"> En preparación <small>correos, coordinar, invitar: no suma</small></label>
-            </div>
-          </div>
-        </div>
-
-        <div class="field-group-2">
-          <div class="field">
             <label for="aDelegacion">Delegación <span class="required">*</span></label>
             <select id="aDelegacion"></select>
           </div>
@@ -201,7 +207,7 @@
 
         <div class="field">
           <label for="aDescripcion">Descripción <span class="required">*</span></label>
-          <textarea id="aDescripcion" placeholder="Describe la atención realizada (mínimo 10 caracteres)" data-validar="texto:10" data-requerido></textarea>
+          <textarea id="aDescripcion" placeholder="Describe la atención (mínimo 10 caracteres)" data-validar="texto:10" data-requerido></textarea>
         </div>
 
         <div class="settings-actions form-actions-2">
@@ -244,6 +250,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script src="/static/js/api.js"></script>
+<script src="/static/js/evidencias.js"></script>
 <script src="/static/js/ingreso_atencion.js"></script>
 <script src="/static/js/layout.js"></script>
 <script src="/static/js/validacion.js"></script>

@@ -23,7 +23,7 @@ from rest_framework import serializers
 from dashboard import api as reglas
 from dashboard import matriz as M
 from dashboard import permisos as P
-from dashboard.models import Atencion, Felicitacion, OrganizacionComunitaria, Reclamo
+from dashboard.models import Atencion, Felicitacion, OrganizacionComunitaria, Reclamo, Validacion
 
 ESTADOS = ['Activo', 'Inactivo']
 
@@ -206,7 +206,7 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
     itemId = serializers.IntegerField(source='item_id', help_text='Ítem de la Matriz SGR al que suma.')
     itemNombre = serializers.CharField(source='item.nombre', read_only=True, default='')
     estado = serializers.ChoiceField(choices=[e for e, _ in Atencion.ESTADOS], required=False,
-                                     help_text='Ejecutada (suma puntaje) o Preparación. Por defecto Ejecutada.')
+                                     help_text='Ejecutada (ya se realizó) o Preparación. Por defecto Ejecutada.')
     descripcion = serializers.CharField(min_length=10)
     delegacionId = serializers.IntegerField(source='delegacion_id')
     delegacionNombre = serializers.CharField(source='delegacion.nombre', read_only=True)
@@ -218,12 +218,14 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
                                               help_text='Obligatoria si beneficiario = Organización.')
     organizacionNombre = serializers.CharField(source='organizacion.nombre', read_only=True, default='')
     fechaCompromiso = serializers.DateField(source='fecha_compromiso', required=False, allow_null=True,
-                                            help_text='Plazo; por defecto fecha + 7 días.')
+                                            help_text='Plazo; por defecto fecha + 7 días si está en Preparación.')
     solicitanteEsDelegado = serializers.BooleanField(write_only=True, required=False,
                                                      help_text='true si el solicitante es el propio Delegado.')
     etapa = serializers.CharField(read_only=True)
     ejecutadaEl = serializers.DateField(source='ejecutada_el', read_only=True)
-    puntaje = serializers.IntegerField(read_only=True, help_text='1 si sumó a la matriz, 0 si no.')
+    puntaje = serializers.IntegerField(read_only=True, help_text='1 si sumó a la matriz, 0 si no. Se otorga al aprobar la evidencia.')
+    validacion = serializers.CharField(read_only=True, help_text='Por validar, Aprobada, Corrección solicitada o Rechazada. Vacío: no requiere validación.')
+    evidencias = serializers.SerializerMethodField(help_text='Cantidad de archivos adjuntos.')
     topeAlcanzado = serializers.BooleanField(source='tope_alcanzado', read_only=True,
                                              help_text='true si no sumó porque el ítem ya estaba en el 120%.')
     vencido = serializers.SerializerMethodField()
@@ -231,6 +233,9 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
 
     def get_responsableNombre(self, a) -> str:
         return P.nombre_visible(a.responsable)
+
+    def get_evidencias(self, a) -> int:
+        return len(a.evidencias.all())
 
     def get_vencido(self, a) -> bool:
         return reglas.esta_vencida(a)
@@ -245,6 +250,9 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
             hoy = timezone.localdate()
             if hoy > reglas.limite_ingreso(atencion.fecha):
                 raise reglas.ErrorApi('semana_cerrada', 'fecha', reglas.limite_ingreso(atencion.fecha).isoformat(),
+                                      status=409)
+            if atencion.validacion == Atencion.APROBADA:
+                raise reglas.ErrorApi('ya_validada', None, 'La actividad ya fue aprobada: no se puede modificar.',
                                       status=409)
         valores = reglas._validar_atencion(datos, self.usuario, excluir=atencion)
         if (atencion is not None and atencion.estado == Atencion.EJECUTADA
@@ -261,6 +269,8 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
     def update(self, instance, valores):
         with transaction.atomic():
             a = Atencion.objects.select_for_update().get(pk=instance.pk)
+            if a.validacion == Atencion.APROBADA:  # la aprobaron mientras se enviaba el cambio
+                raise reglas.ErrorApi('ya_validada', status=409)
             if a.estado == Atencion.EJECUTADA:
                 # Ya estaba ejecutada: conserva su fecha de ejecución (salvo que se ejecutó el mismo día
                 # del registro, en cuyo caso sigue a la fecha corregida) y su etapa Realizado.
@@ -270,13 +280,9 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
                     valores['ejecutada_el'] = a.ejecutada_el
             elif valores['estado'] == Atencion.PREPARACION:
                 valores['etapa'] = a.etapa  # sigue en preparación: no pierde su avance en el tubo
-            # Se recalcula el puntaje desde cero: primero se anula el propio, para que no se cuente
-            # a sí misma al revisar el tope del 120%.
-            a.puntaje, a.tope_alcanzado = 0, False
-            a.save(update_fields=['puntaje', 'tope_alcanzado'])
             for campo, valor in valores.items():
                 setattr(a, campo, valor)
-            alerta = M.asignar_puntaje(a)
+            alerta = M.pedir_validacion(a)  # corregida: vuelve a esperar al verificador, sin puntaje
             a.save()
         a = Atencion.objects.select_related('tipo', 'subatencion', 'delegacion', 'responsable', 'item',
                                             'organizacion').get(pk=a.pk)
@@ -359,3 +365,22 @@ class YoSerializer(serializers.Serializer):
     esAdministrador = serializers.BooleanField(help_text='true: ve los datos sensibles (RUT, teléfonos).')
     esDelegado = serializers.BooleanField(help_text='true: puede registrar reclamos de su equipo.')
 
+
+class EvidenciaSubirSerializer(serializers.Serializer):
+    archivo = serializers.FileField(help_text='JPG, PNG o PDF, hasta 10 MB.')
+
+
+class EvidenciaSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    codigo = serializers.CharField(read_only=True)
+    nombre = serializers.CharField(read_only=True)
+    tipo = serializers.CharField(read_only=True)
+    tamano = serializers.IntegerField(read_only=True, help_text='Bytes.')
+    subidaPor = serializers.CharField(read_only=True)
+    subidaEl = serializers.CharField(read_only=True)
+
+
+class ValidarSerializer(serializers.Serializer):
+    resultado = serializers.ChoiceField(choices=[v for v, _ in Validacion.RESULTADOS])
+    observacion = serializers.CharField(required=False, allow_blank=True, max_length=500,
+                                        help_text='Obligatoria al pedir corrección o rechazar.')

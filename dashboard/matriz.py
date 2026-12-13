@@ -2,7 +2,7 @@
 traspaso del sobrante al trimestre siguiente y tope de 120%.
 
 Reglas:
-  - Cada actividad EJECUTADA suma 1 punto a su ítem. Las de PREPARACIÓN no suman.
+  - Cada actividad EJECUTADA suma 1 punto a su ítem cuando un verificador aprueba su evidencia. Las de PREPARACIÓN no suman.
   - Solo suman las atenciones ciudadanas con nombre y teléfono del vecino y con ítem.
   - Los períodos son trimestres: Q1 ene-mar, Q2 abr-jun, Q3 jul-sep, Q4 oct-dic.
   - Meta del funcionario en un ítem = meta trimestral del ítem × días hábiles disponibles / días
@@ -178,19 +178,16 @@ def semaforo(valor, esperado=1.0):
 
 
 # ------------------------------------------------------------------ puntaje de una actividad
-def suma_puntaje(atencion):
-    """True si la actividad cumple las condiciones para sumar (sin mirar el tope)."""
+def puede_sumar(atencion):
+    """True si la actividad cumple las condiciones para sumar (sin mirar la validación ni el tope)."""
     return (atencion.estado == Atencion.EJECUTADA and atencion.clasificacion == Atencion.CIUDADANA
             and bool(atencion.telefono) and atencion.item_id is not None
             and atencion.ejecutada_el is not None)
 
 
-def asignar_puntaje(atencion):
-    """Calcula puntaje y tope_alcanzado de una atención antes de guardarla.
-    Devuelve una alerta (dict) si el ítem ya estaba en el 120%, o None."""
-    atencion.puntaje = 0
-    atencion.tope_alcanzado = False
-    if not suma_puntaje(atencion):
+def alerta_tope(atencion):
+    """Aviso (dict) si el ítem de la actividad ya está en el 120% de ese trimestre, o None."""
+    if not puede_sumar(atencion):
         return None
     anio, q = trimestre_de(atencion.ejecutada_el)
     meta = meta_ajustada(atencion.item, factor_disponibilidad(atencion.responsable, anio, q))
@@ -198,15 +195,33 @@ def asignar_puntaje(atencion):
                    + arrastre(atencion.responsable, atencion.item, anio, q)
                    - descuentos(atencion.responsable, atencion.item, anio, q))
     if actuales >= tope_puntos(meta):
-        atencion.tope_alcanzado = True
         return {
             'item': atencion.item.nombre,
             'cumplimiento': round(cumplimiento(actuales, meta) * 100),
             'trimestre': nombre_trimestre(anio, q),
             'sugeridos': items_mas_bajos(atencion.responsable, anio, q, excluir=atencion.item_id),
         }
-    atencion.puntaje = 1
     return None
+
+
+def asignar_puntaje(atencion):
+    """Calcula puntaje y tope_alcanzado antes de guardar. El punto se otorga solo si un verificador
+    aprobó la evidencia. Devuelve la alerta del 120% (o None)."""
+    atencion.puntaje, atencion.tope_alcanzado = 0, False
+    if atencion.validacion != Atencion.APROBADA or not puede_sumar(atencion):
+        return None
+    alerta = alerta_tope(atencion)
+    atencion.tope_alcanzado = alerta is not None
+    atencion.puntaje = 0 if alerta else 1
+    return alerta
+
+
+def pedir_validacion(atencion):
+    """Deja una actividad recién realizada (o corregida) esperando al verificador, sin puntaje.
+    Devuelve la alerta del 120%, para avisar a tiempo que ese ítem ya no sumará."""
+    atencion.puntaje, atencion.tope_alcanzado = 0, False
+    atencion.validacion = Atencion.POR_VALIDAR if puede_sumar(atencion) else ''
+    return alerta_tope(atencion)
 
 
 # ------------------------------------------------------------------ resúmenes

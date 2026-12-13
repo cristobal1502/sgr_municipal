@@ -12,8 +12,10 @@ from unittest import mock
 
 from .api import limite_ingreso, primera_fecha_abierta
 from . import matriz as M
+from .evidencias import resolver
 from .models import (
-    Atencion, Ausencia, Delegacion, Felicitacion, ItemMeta, OrganizacionComunitaria, Rol, SubAtencion, TipoAtencion,
+    Atencion, Ausencia, Delegacion, Evidencia, Felicitacion, ItemMeta, OrganizacionComunitaria, Rol, SubAtencion,
+    TipoAtencion,
 )
 
 
@@ -762,6 +764,12 @@ class PuntajeMatriz(BaseApi):
         self.assertEqual(r.status_code, 201, r.content)
         return self.json(r)
 
+    def aprobar(self, pk):
+        """Aprueba como el administrador, con una evidencia cualquiera."""
+        Evidencia.objects.create(atencion_id=pk, archivo='prueba.jpg', nombre_original='prueba.jpg', tipo='jpg', tamano=1)
+        alerta = resolver(pk, User.objects.get(username='admin'), Atencion.APROBADA)
+        return Atencion.objects.get(pk=pk), alerta
+
     def test_item_obligatorio(self):
         self.entrar('juan.perez')
         r = self.json(self.api('post', 'atenciones/', self.datos(itemId='')))
@@ -770,15 +778,15 @@ class PuntajeMatriz(BaseApi):
         self.assertEqual(self.json(self.api('post', 'atenciones/', self.datos(itemId=inactivo)))['error'],
                          'referencia_invalida')
 
-    def test_ejecutada_suma_preparacion_no(self):
+    def test_ejecutada_queda_por_validar_preparacion_no(self):
         self.entrar('juan.perez')
         a = self.crear()
-        self.assertEqual((a['estado'], a['puntaje'], a['alerta']), ('Ejecutada', 1, None))
+        self.assertEqual((a['estado'], a['validacion'], a['puntaje'], a['alerta']), ('Ejecutada', 'Por validar', 0, None))
         p = self.crear(estado='Preparación')
-        self.assertEqual((p['puntaje'], p['ejecutadaEl']), (0, None))
-        # al marcarla como ejecutada empieza a sumar
+        self.assertEqual((p['validacion'], p['puntaje'], p['ejecutadaEl']), ('', 0, None))
+        # al marcarla como ejecutada pasa a esperar su validación
         r = self.api('post', f"atenciones/{p['id']}/ejecutar/", {})
-        self.assertEqual((r.status_code, self.json(r)['puntaje'], self.json(r)['estado']), (200, 1, 'Ejecutada'))
+        self.assertEqual((r.status_code, self.json(r)['validacion'], self.json(r)['estado']), (200, 'Por validar', 'Ejecutada'))
         self.assertEqual(self.api('post', f"atenciones/{p['id']}/ejecutar/", {}).status_code, 409)
 
     def test_ejecucion_no_anterior_al_registro(self):
@@ -808,15 +816,16 @@ class PuntajeMatriz(BaseApi):
         # puntos de AT-002 pueden existir en otro ítem; los de ITM-001 de este trimestre parten en 0
         base = M.puntos(User.objects.get(username='juan.perez'), item, *M.trimestre_de(hoy))
         for _ in range(max(0, 2 - base)):
-            self.assertEqual(self.crear()['puntaje'], 1)
-        r = self.crear()
-        self.assertEqual((r['puntaje'], r['topeAlcanzado']), (0, True))
+            self.assertEqual(self.aprobar(self.crear()['id'])[0].puntaje, 1)
+        r = self.crear()  # se avisa al registrar, para que se enfoque en otro ítem
         self.assertEqual(r['alerta']['item'], 'Atención social')
         self.assertGreaterEqual(r['alerta']['cumplimiento'], 100)
         self.assertIn('Operativos en terreno', [x['item'] for x in r['alerta']['sugeridos']])
+        a, alerta = self.aprobar(r['id'])  # y aunque se apruebe, no suma
+        self.assertEqual((a.puntaje, a.tope_alcanzado, alerta['item']), (0, True, 'Atención social'))
         # otro ítem sigue sumando
         otro = ItemMeta.objects.get(codigo='ITM-002').pk
-        self.assertEqual(self.crear(itemId=otro)['puntaje'], 1)
+        self.assertEqual(self.aprobar(self.crear(itemId=otro)['id'])[0].puntaje, 1)
 
     def test_meta_se_ajusta_por_ausencias(self):
         juan = User.objects.get(username='juan.perez')
@@ -1164,9 +1173,9 @@ class AtencionOrganizacionYTubo(BaseApi):
             self.assertEqual((r['etapa'], r['puntaje']), (etapa, 0))
         self.assertEqual(self.json(self.api('post', f"atenciones/{a['id']}/etapa/", {'etapa': 'Vencido'}))['error'],
                          'referencia_invalida')
-        # llevarla a Realizado la ejecuta y suma su punto
+        # llevarla a Realizado la ejecuta; el punto espera a la validación
         r = self.json(self.api('post', f"atenciones/{a['id']}/etapa/", {'etapa': 'Realizado'}))
-        self.assertEqual((r['etapa'], r['estado'], r['puntaje']), ('Realizado', 'Ejecutada', 1))
+        self.assertEqual((r['etapa'], r['estado'], r['puntaje']), ('Realizado', 'Ejecutada', 0))
         # una realizada no se devuelve
         r = self.api('post', f"atenciones/{a['id']}/etapa/", {'etapa': 'Pendiente'})
         self.assertEqual((r.status_code, self.json(r)['error']), (409, 'ya_realizada'))

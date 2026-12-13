@@ -1,5 +1,9 @@
+from uuid import uuid4
+
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 
 class Delegacion(models.Model):
@@ -128,15 +132,20 @@ class Atencion(models.Model):
     CLASIFICACIONES = [(CIUDADANA, CIUDADANA), (OTRA_GESTION, OTRA_GESTION)]
     MAX_POR_DIA = 7                 # actividades por funcionario en un mismo día
     PREPARACION = 'Preparación'     # tareas previas (correos, coordinar, invitar): se anotan, no suman
-    EJECUTADA = 'Ejecutada'         # acción realizada: solo estas suman puntaje
+    EJECUTADA = 'Ejecutada'         # acción realizada: suma puntaje cuando se aprueba su evidencia
     ESTADOS = [(PREPARACION, PREPARACION), (EJECUTADA, EJECUTADA)]
     PERSONA = 'Persona natural'
     ORGANIZACION = 'Organización'
     BENEFICIARIOS = [(PERSONA, PERSONA), (ORGANIZACION, ORGANIZACION)]
-    # Etapas del tubo de trabajo. «Realizado» equivale a Ejecutada (suma puntaje).
+    # Etapas del tubo de trabajo. «Realizado» equivale a Ejecutada.
     # «Vencido» no se guarda: es una etapa no realizada cuyo plazo ya pasó.
     INGRESADO, PENDIENTE, EN_PROCESO, REALIZADO = 'Ingresado', 'Pendiente', 'En proceso', 'Realizado'
     ETAPAS = [(e, e) for e in (INGRESADO, PENDIENTE, EN_PROCESO, REALIZADO)]
+    # Validación de la evidencia. No es una etapa del tubo: la actividad ya está realizada y un verificador
+    # confirma que se hizo. Vacío = no requiere validación (en preparación, otra gestión o datos sin ítem).
+    POR_VALIDAR, APROBADA = 'Por validar', 'Aprobada'
+    CORRECCION, RECHAZADA = 'Corrección solicitada', 'Rechazada'
+    VALIDACIONES = [(v, v) for v in (POR_VALIDAR, APROBADA, CORRECCION, RECHAZADA)]
     PLAZO_DIAS = 7  # plazo por defecto del compromiso, desde la fecha de la actividad
 
     codigo = models.CharField(max_length=20, unique=True)
@@ -149,6 +158,7 @@ class Atencion(models.Model):
     ejecutada_el = models.DateField(null=True, blank=True)  # fecha en que se realizó (define el mes del puntaje)
     puntaje = models.PositiveSmallIntegerField(default=0)    # 1 si sumó a la matriz, 0 si no
     tope_alcanzado = models.BooleanField(default=False)      # no sumó porque el ítem ya estaba en 120%
+    validacion = models.CharField(max_length=25, choices=VALIDACIONES, blank=True, default='')
     beneficiario = models.CharField(max_length=20, choices=BENEFICIARIOS, default=PERSONA)
     organizacion = models.ForeignKey('OrganizacionComunitaria', on_delete=models.PROTECT, null=True, blank=True,
                                      related_name='atenciones')
@@ -172,6 +182,65 @@ class Atencion(models.Model):
 
     def __str__(self):
         return f'{self.codigo} · {self.solicitante}'
+
+
+def ruta_evidencia(evidencia, nombre):
+    """Nombre al azar: el original se guarda aparte y no llega al disco."""
+    return f'evidencias/{evidencia.atencion.codigo}/{uuid4().hex}.{evidencia.tipo}'
+
+
+class Evidencia(models.Model):
+    """Foto o documento que respalda una actividad realizada. El código se genera una sola vez."""
+    JPG, PNG, PDF = 'jpg', 'png', 'pdf'
+    TIPOS = [(JPG, 'Imagen JPG'), (PNG, 'Imagen PNG'), (PDF, 'Documento PDF')]
+
+    codigo = models.CharField(max_length=20, unique=True, null=True, editable=False)
+    atencion = models.ForeignKey(Atencion, on_delete=models.CASCADE, related_name='evidencias')
+    archivo = models.FileField(upload_to=ruta_evidencia)
+    nombre_original = models.CharField(max_length=150)
+    tipo = models.CharField(max_length=5, choices=TIPOS)
+    tamano = models.PositiveIntegerField()  # bytes
+    subida_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                   related_name='evidencias_subidas')
+    subida_el = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.codigo:  # sale del id: único, y no se reutiliza aunque la evidencia se quite
+            self.codigo = f'EV-{self.pk:05d}'
+            type(self).objects.filter(pk=self.pk).update(codigo=self.codigo)
+
+    def __str__(self):
+        return f'{self.codigo} · {self.atencion.codigo}'
+
+
+@receiver(post_delete, sender=Evidencia)
+def borrar_archivo(sender, instance, **kwargs):
+    transaction.on_commit(lambda: instance.archivo.delete(save=False))
+
+
+class Validacion(models.Model):
+    """Historial de decisiones del verificador sobre una actividad. No se edita ni se borra."""
+    RESULTADOS = [(v, v) for v in (Atencion.APROBADA, Atencion.CORRECCION, Atencion.RECHAZADA)]
+
+    atencion = models.ForeignKey(Atencion, on_delete=models.CASCADE, related_name='validaciones')
+    # Nulo solo en las actividades que ya tenían su punto antes de que existiera la validación.
+    verificador = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True,
+                                    related_name='validaciones_hechas')
+    resultado = models.CharField(max_length=25, choices=RESULTADOS)
+    observacion = models.CharField(max_length=500, blank=True, default='')
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']
+        verbose_name = 'validación'
+        verbose_name_plural = 'validaciones'
+
+    def __str__(self):
+        return f'{self.atencion.codigo} · {self.resultado}'
 
 
 class CasoSocial(models.Model):

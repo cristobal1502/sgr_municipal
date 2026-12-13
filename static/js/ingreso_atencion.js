@@ -10,7 +10,7 @@ const fechaAyuda = document.getElementById('fechaAyuda');
 const fFecha = document.getElementById('aFecha');
 const fTipo = document.getElementById('aTipo');
 const fItem = document.getElementById('aItem');
-const estadoElegido = () => (document.querySelector('input[name="aEstado"]:checked') || {}).value || 'Ejecutada';
+const estadoElegido = () => (document.querySelector('input[name="aEstado"]:checked') || {}).value || '';
 const fSub = document.getElementById('aSub');
 const fDelegacion = document.getElementById('aDelegacion');
 const fResponsable = document.getElementById('aResponsable');
@@ -101,6 +101,11 @@ function elegirOrganizacion(org){
   SGRValidar.validarCampo(fOrganizacion, true);
 }
 
+/** El plazo solo tiene sentido si la actividad todavía no se realiza. */
+function mostrarCampoPlazo(){
+  document.getElementById('campoPlazo').hidden = estadoElegido() !== 'Preparación';
+}
+
 /* ---------- RUT: ¿es dirigente de alguna organización? ---------- */
 let consultaRut = 0;
 async function buscarOrganizacionesPorRut(){
@@ -136,6 +141,7 @@ if(form){
   fTipo.addEventListener('change', cargarSubatenciones);
   fDelegacion.addEventListener('change', () => { cargarResponsables(); cargarOrganizaciones(); });
   form.querySelectorAll('input[name="aBeneficiario"]').forEach((r) => r.addEventListener('change', mostrarCampoOrganizacion));
+  form.querySelectorAll('input[name="aEstado"]').forEach((r) => r.addEventListener('change', mostrarCampoPlazo));
   let espera;
   fRut.addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(buscarOrganizacionesPorRut, 350); });
   rutOrgs.addEventListener('click', (e) => {
@@ -169,10 +175,10 @@ function marcar(el){ el.classList.add('field-invalid'); el.focus(); }
 function mostrarAlerta(caso, ctx = {}){
   switch(caso){
     case 'solicitante_vacio':
-      Swal.fire({ icon: 'error', title: 'Falta el nombre del vecino(a)', text: 'Sin el nombre del usuario la actividad no se puede guardar ni suma puntaje.', confirmButtonColor: BTN });
+      Swal.fire({ icon: 'error', title: 'Falta el nombre del vecino(a)', text: 'Sin el nombre del usuario la actividad no se puede guardar.', confirmButtonColor: BTN });
       marcar(fSolicitante); break;
     case 'telefono_vacio':
-      Swal.fire({ icon: 'error', title: 'Falta el teléfono del vecino(a)', text: 'Sin el teléfono del usuario la actividad no se puede guardar ni suma puntaje.', confirmButtonColor: BTN });
+      Swal.fire({ icon: 'error', title: 'Falta el teléfono del vecino(a)', text: 'Sin el teléfono del usuario la actividad no se puede guardar.', confirmButtonColor: BTN });
       marcar(fTelefono); break;
     case 'campos_invalidos':
       Swal.fire({ icon: 'error', title: ctx.titulo || 'Revisa los campos marcados',
@@ -210,9 +216,12 @@ function mostrarAlerta(caso, ctx = {}){
     case 'item_vacio':
       Swal.fire({ icon: 'error', title: 'Falta el ítem', text: 'Selecciona el ítem de la matriz SGR al que corresponde la actividad.', confirmButtonColor: BTN });
       marcar(fItem); break;
+    case 'estado_vacio':
+      Swal.fire({ icon: 'error', title: '¿Ya se realizó?', text: 'Indica si la actividad ya se realizó o si está pendiente.', confirmButtonColor: BTN });
+      break;
     case 'tope':
       Swal.fire({ icon: 'warning', title: `«${ctx.alerta.item}» ya está en ${ctx.alerta.cumplimiento}%`,
-        html: `<p>La actividad <b>${esc(ctx.codigo)}</b> quedó registrada, pero <b>no suma puntaje</b>: el ítem superó el tope de 120% del ${esc(ctx.alerta.trimestre || 'trimestre')}.</p>` +
+        html: `<p>La actividad <b>${esc(ctx.codigo)}</b> quedó registrada, pero <b>no sumará puntaje</b> aunque se apruebe: el ítem llegó al tope de 120% del ${esc(ctx.alerta.trimestre || 'trimestre')}.</p>` +
           (ctx.alerta.sugeridos.length
             ? `<p style="margin-top:10px;">Enfócate en los ítems más bajos:</p><ul style="text-align:left;margin:8px auto 0;display:inline-block;">${
                 ctx.alerta.sugeridos.map((x) => `<li>${esc(x.item)} — ${x.cumplimiento}%</li>`).join('')}</ul>`
@@ -220,9 +229,14 @@ function mostrarAlerta(caso, ctx = {}){
         confirmButtonColor: BTN });
       break;
     case 'ejecutada':
-      Swal.fire({ icon: 'success', title: 'Actividad ejecutada',
-        text: ctx.puntaje ? `${ctx.codigo} ahora suma 1 punto.` : `${ctx.codigo} quedó ejecutada, pero no suma puntaje (${ctx.motivo}).`,
-        timer: ctx.puntaje ? 1600 : 3200, showConfirmButton: false });
+      Swal.fire({ icon: 'success', title: 'Actividad realizada',
+        text: `${ctx.codigo} quedó realizada. No requiere validación porque no suma puntaje.`, confirmButtonColor: BTN });
+      break;
+    case 'pedir_evidencia':
+      Swal.fire({ icon: 'success', title: ctx.nueva ? 'Atención registrada' : 'Actividad realizada',
+        text: `${ctx.codigo} quedó por validar. Adjunta una foto o un PDF de respaldo para que la revisen y sume su punto.`,
+        showCancelButton: true, confirmButtonText: 'Adjuntar evidencia', cancelButtonText: 'Más tarde', confirmButtonColor: BTN })
+        .then((r) => { if(r.isConfirmed) SGREvidencias.abrir(ctx.id); });
       break;
     case 'ejecucion_anterior':
       Swal.fire({ icon: 'warning', title: 'Fecha no válida', text: 'La ejecución no puede ser anterior a la fecha en que se registró la actividad.', confirmButtonColor: BTN });
@@ -253,8 +267,7 @@ function mostrarAlerta(caso, ctx = {}){
     case 'guardado': {
       let nota = '';
       if(ctx.otraGestion) nota = ' Quedó como «Otra gestión» porque el solicitante es el Delegado: no suma puntaje.';
-      else if(ctx.preparacion) nota = ' Quedó en preparación: sumará puntaje cuando la marques como ejecutada.';
-      else if(ctx.puntaje) nota = ' Sumó 1 punto a la matriz.';
+      else if(ctx.preparacion) nota = ' Está pendiente: cuando la realices, márcala y adjunta su evidencia.';
       nota += ctx.preparacion ? ' Entró al tubo en «Ingresado».' : ' Quedó en el tubo como «Realizado».';
       Swal.fire({ icon: 'success', title: 'Atención registrada', text: `Se generó el código ${ctx.codigo}.${nota}`,
         timer: 3400, showConfirmButton: false });
@@ -307,15 +320,6 @@ function manejarError(err){
 }
 
 /* ---------- Tabla de atenciones registradas ---------- */
-function motivoSinPuntaje(a){
-  if(a.estado !== 'Ejecutada') return 'en preparación';
-  if(a.clasificacion === 'Otra gestión') return 'otra gestión';
-  if(!a.telefono) return 'sin teléfono del vecino';
-  if(!a.itemId) return 'sin ítem';
-  if(a.topeAlcanzado) return 'ítem sobre 120%';
-  return '';
-}
-
 function badgeEtapa(a){
   const clase = a.vencido ? 'vencido' : { 'Realizado': 'realizado', 'En proceso': 'en-proceso', 'Pendiente': 'pendiente' }[a.etapa] || 'aprobada';
   return `<a class="enlace-tubo" href="/dashboard/agenda/" title="Ver en el tubo"><span class="badge ${clase}"><span class="dot"></span>${a.vencido ? 'Vencido' : esc(a.etapa)}</span></a>`;
@@ -325,12 +329,10 @@ function celdaPuntaje(a){
   const item = a.itemNombre ? esc(a.itemNombre) : '<span class="due-note">Sin ítem</span>';
   let estado;
   if(a.estado !== 'Ejecutada'){
-    estado = `<span class="badge pendiente"><span class="dot"></span>En preparación</span>` +
-      (form ? `<br><button type="button" class="btn-table" data-ejecutar="${a.id}" style="margin-top:6px;">Marcar ejecutada</button>` : '');
-  } else if(a.puntaje){
-    estado = '<span class="puntaje-cell">+1 pto</span>';
+    estado = `<span class="badge pendiente"><span class="dot"></span>Pendiente</span>` +
+      (form ? `<br><button type="button" class="btn-table" data-ejecutar="${a.id}" style="margin-top:6px;">Ya se realizó</button>` : '');
   } else {
-    estado = `<span class="due-note">0 pts · ${esc(motivoSinPuntaje(a))}</span>`;
+    estado = `${SGREvidencias.resumen(a)}<div class="evi-accion">${SGREvidencias.boton(a)}</div>`;
   }
   return `${item}<br>${estado}`;
 }
@@ -361,10 +363,10 @@ tablaBody.addEventListener('click', async (e) => {
   const a = atenciones.find((x) => x.id === Number(btn.dataset.ejecutar));
   if(!a) return;
   const res = await Swal.fire({
-    icon: 'question', title: `¿Marcar ${a.codigo} como ejecutada?`,
+    icon: 'question', title: `¿${a.codigo} ya se realizó?`,
     html: '<p>Indica la fecha en que se realizó la actividad.</p>' +
       `<input type="date" id="fechaEjecucion" class="swal2-input" value="${hoy()}" min="${a.fecha}" max="${hoy()}">`,
-    showCancelButton: true, confirmButtonText: 'Marcar ejecutada', cancelButtonText: 'Cancelar', confirmButtonColor: BTN,
+    showCancelButton: true, confirmButtonText: 'Sí, ya se realizó', cancelButtonText: 'Cancelar', confirmButtonColor: BTN,
     preConfirm: () => document.getElementById('fechaEjecucion').value
   });
   if(!res.isConfirmed) return;
@@ -373,7 +375,7 @@ tablaBody.addEventListener('click', async (e) => {
     const r = await SGR.post(`atenciones/${a.id}/ejecutar/`, { fecha: res.value || hoy() });
     await cargarAtenciones();
     if(r.alerta) mostrarAlerta('tope', { alerta: r.alerta, codigo: r.codigo });
-    else mostrarAlerta('ejecutada', { codigo: r.codigo, puntaje: r.puntaje, motivo: motivoSinPuntaje(r) });
+    else mostrarAlerta(r.validacion ? 'pedir_evidencia' : 'ejecutada', { codigo: r.codigo, id: r.id });
   } catch(err) {
     btn.disabled = false;
     manejarError(err);
@@ -424,6 +426,7 @@ function limpiar(){
   cargarResponsables();
   cargarOrganizaciones();
   mostrarCampoOrganizacion();
+  mostrarCampoPlazo();
 }
 
 if(form){
@@ -453,6 +456,7 @@ if(form){
     if(solicitante === ''){ mostrarAlerta('solicitante_vacio'); return; }
     if(telefono === ''){ mostrarAlerta('telefono_vacio'); return; }
     if(!telefonoValido(telefono)){ mostrarAlerta('telefono_invalido'); return; }
+    if(!estadoElegido()){ mostrarAlerta('estado_vacio'); return; }
     if(!fTipo.value){ mostrarAlerta('tipo_vacio'); return; }
     if(!fItem.value){ mostrarAlerta('item_vacio'); return; }
     if(!fSub.value){ mostrarAlerta('sub_vacia'); return; }
@@ -464,7 +468,8 @@ if(form){
     if(opcionesApi.fechaMinima && fFecha.value < opcionesApi.fechaMinima){ mostrarAlerta('semana_cerrada'); return; }
     const beneficiario = beneficiarioElegido();
     if(beneficiario === 'Organización' && !fOrganizacion.value){ mostrarAlerta('organizacion_vacia'); return; }
-    if(fPlazo.value && fPlazo.value < fFecha.value){ mostrarAlerta('plazo_anterior'); return; }
+    const pendiente = estadoElegido() === 'Preparación';
+    if(pendiente && fPlazo.value && fPlazo.value < fFecha.value){ mostrarAlerta('plazo_anterior'); return; }
 
     enviando = true;
     try {
@@ -483,13 +488,14 @@ if(form){
         fecha: fFecha.value,
         beneficiario,
         organizacionId: beneficiario === 'Organización' ? Number(fOrganizacion.value) : null,
-        fechaCompromiso: fPlazo.value || null
+        fechaCompromiso: (pendiente && fPlazo.value) || null
       });
       limpiar();
       await cargarAtenciones();
       if(registro.alerta) mostrarAlerta('tope', { alerta: registro.alerta, codigo: registro.codigo });
+      else if(registro.validacion) mostrarAlerta('pedir_evidencia', { codigo: registro.codigo, id: registro.id, nueva: true });
       else mostrarAlerta('guardado', { codigo: registro.codigo, otraGestion: registro.clasificacion === 'Otra gestión',
-        preparacion: registro.estado !== 'Ejecutada', puntaje: registro.puntaje });
+        preparacion: registro.estado !== 'Ejecutada' });
     } catch(err) {
       manejarError(err);
     } finally {
@@ -500,6 +506,8 @@ if(form){
   limpiarBtn.addEventListener('click', limpiar);
   fFecha.max = hoy();
 }
+
+document.addEventListener('sgr:validacion', cargarAtenciones);
 
 /* ---------- Init ---------- */
 recargarOpciones();

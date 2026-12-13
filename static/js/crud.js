@@ -69,7 +69,7 @@ const ENTIDADES = {
 
   'items': {
     titulo: 'Ítems y metas',
-    subtitulo: 'Ítems de la matriz SGR y su meta trimestral por funcionario (1 punto por actividad ejecutada)',
+    subtitulo: 'Ítems de la matriz SGR y su meta trimestral por funcionario (1 punto por actividad aprobada)',
     api: 'items', nuevoLabel: 'Nuevo ítem', singular: 'ítem',
     campos: [
       { key: 'codigo', label: 'Código', tipo: 'texto', auto: true },

@@ -231,7 +231,7 @@ class SinTrimestreNoSeRegistra(BaseApi):
         self.assertEqual(self.api('post', 'trimestres/', {'anio': 2027, 'trimestre': 'Q1'}).status_code, 201)
         self.entrar('juan.perez')
         r = self.api('post', 'atenciones/', self.datos())
-        self.assertEqual((r.status_code, self.json(r)['puntaje']), (201, 1))
+        self.assertEqual((r.status_code, self.json(r)['validacion']), (201, 'Por validar'))
 
     def test_realizar_una_pendiente_tambien_se_bloquea(self):
         # Se anotó en el Q4 2026, pero el punto iría al Q1 2027.

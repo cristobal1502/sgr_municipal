@@ -16,7 +16,9 @@ const SGR = (() => {
       credentials: 'same-origin',
       headers: { 'Accept': 'application/json', 'X-CSRFToken': CSRF }
     };
-    if(datos !== undefined){
+    if(datos instanceof FormData){
+      opciones.body = datos;  // archivo adjunto: el navegador pone el Content-Type
+    } else if(datos !== undefined){
       opciones.headers['Content-Type'] = 'application/json';
       opciones.body = JSON.stringify(datos);
     }
@@ -93,6 +95,7 @@ const SGR = (() => {
     get:         (ruta) => pedir('GET', ruta),
     post:        (ruta, datos) => pedir('POST', ruta, datos || {}),
     put:         (ruta, datos) => pedir('PUT', ruta, datos),
+    quitar:      (ruta) => pedir('DELETE', ruta),
     alertaComun, esc, formatearFecha,
     /** Delegación elegida en la barra superior (id) o null si se eligió «Todas». */
     delegacionActiva: () => Number((document.getElementById('delegacionSelect') || { dataset: {} }).dataset.delegacionActiva) || null

@@ -4,7 +4,7 @@
      · Lista: tabla con un selector de etapa por fila.
      · Tablero: columnas por etapa; las tarjetas se arrastran.
    Llevar una actividad a «Realizado» la marca como ejecutada en el
-   servidor (y suma su punto si corresponde). «Vencido» no es una
+   servidor y la deja por validar. «Vencido» no es una
    etapa que se elija: es una actividad no realizada con el plazo pasado.
    ============================================================ */
 (() => {
@@ -25,11 +25,11 @@
   const quien = (a) => a.organizacionNombre
     ? `${esc(a.organizacionNombre)}<span class="due-note">por ${esc(a.solicitante)}</span>`
     : esc(a.solicitante);
-  const plazo = (a) => a.fechaCompromiso
+  const plazo = (a) => a.etapa === 'Realizado'
+    ? `<span class="due-note">Realizada ${SGR.formatearFecha(a.ejecutadaEl)}</span>` : a.fechaCompromiso
     ? `<span class="${a.vencido ? 'due-note vencido' : 'due-note'}">${a.vencido ? 'Venció ' : 'Hasta '}${SGR.formatearFecha(a.fechaCompromiso)}</span>`
     : '<span class="due-note">Sin plazo</span>';
-  const puntaje = (a) => a.etapa === 'Realizado'
-    ? (a.puntaje ? '<span class="puntaje-cell">+1 pto</span>' : '<span class="due-note">0 pts</span>') : '';
+  const puntaje = (a) => a.etapa === 'Realizado' ? SGREvidencias.resumen(a) : '';
 
   /* ---------- Carga ---------- */
   async function cargar(){
@@ -78,7 +78,7 @@
   /* ---------- Vista lista ---------- */
   function selectorEtapa(a){
     if(!datos.puedeMover || a.etapa === 'Realizado'){
-      return `<span class="badge ${claseEtapa(a)}"><span class="dot"></span>${a.vencido ? `Vencido · ${esc(a.etapa)}` : esc(a.etapa)}</span> ${puntaje(a)}`;
+      return `<span class="badge ${claseEtapa(a)}"><span class="dot"></span>${a.vencido ? `Vencido · ${esc(a.etapa)}` : esc(a.etapa)}</span> ${puntaje(a)}<div class="evi-accion">${SGREvidencias.boton(a)}</div>`;
     }
     return `<select class="etapa-select ${a.vencido ? 'vencido' : ''}" data-mover="${a.id}" aria-label="Etapa de ${esc(a.codigo)}">
       ${ETAPAS.map((e) => `<option ${e === a.etapa ? 'selected' : ''}>${e}</option>`).join('')}
@@ -117,6 +117,7 @@
       <div class="tarjeta-que">${esc(a.tipoNombre)} · ${esc(a.subNombre)}</div>
       <div class="tarjeta-pie"><span>${esc(a.responsableNombre)}</span>${plazo(a)}</div>
       ${a.vencido ? `<div class="tarjeta-etapa">Etapa: ${esc(a.etapa)}</div>` : ''}
+      <div class="evi-accion">${SGREvidencias.boton(a)}</div>
       ${arrastrable ? `<select class="tarjeta-mover" data-mover="${a.id}" aria-label="Mover ${esc(a.codigo)} a otra etapa">
           <option value="">Mover a…</option>${ETAPAS.filter((e) => e !== a.etapa).map((e) => `<option>${e}</option>`).join('')}
         </select>` : ''}
@@ -183,7 +184,7 @@
     if(etapa === 'Realizado'){
       const res = await Swal.fire({
         icon: 'question', title: `¿${a.codigo} quedó realizada?`,
-        html: '<p>Pasará a ejecutada y, si corresponde, sumará 1 punto. Ya no se podrá devolver a otra etapa.</p>' +
+        html: '<p>Quedará por validar: sumará su punto cuando se apruebe la evidencia. Ya no se podrá devolver a otra etapa.</p>' +
           `<label style="display:block;margin-top:12px;font-size:13px;">Fecha en que se realizó
            <input type="date" id="fechaRealizada" class="swal2-input" value="${hoy()}" min="${a.fecha}" max="${hoy()}"></label>`,
         showCancelButton: true, confirmButtonText: 'Marcar realizada', cancelButtonText: 'Cancelar', confirmButtonColor: BTN,
@@ -197,13 +198,16 @@
       await cargar();
       if(r.alerta){
         Swal.fire({ icon: 'warning', title: `«${r.alerta.item}» ya está en ${r.alerta.cumplimiento}%`,
-          html: `<p><b>${esc(r.codigo)}</b> quedó realizada, pero no suma puntaje: el ítem superó el tope de 120% del ${esc(r.alerta.trimestre)}.</p>` +
+          html: `<p><b>${esc(r.codigo)}</b> quedó realizada, pero no sumará puntaje aunque se apruebe: el ítem llegó al tope de 120% del ${esc(r.alerta.trimestre)}.</p>` +
             (r.alerta.sugeridos.length ? `<p style="margin-top:8px;">Enfócate en: ${r.alerta.sugeridos.map((x) => `${esc(x.item)} (${x.cumplimiento}%)`).join(', ')}</p>` : ''),
           confirmButtonColor: BTN });
       } else if(etapa === 'Realizado'){
-        Swal.fire({ icon: 'success', title: 'Actividad realizada',
-          text: r.puntaje ? `${r.codigo} sumó 1 punto.` : `${r.codigo} quedó realizada sin puntaje (otra gestión, sin teléfono o sin ítem).`,
-          timer: 2200, showConfirmButton: false });
+        Swal.fire({ icon: 'success', title: 'Actividad realizada', confirmButtonColor: BTN,
+          text: r.validacion ? `${r.codigo} quedó por validar. Adjunta una foto o un PDF de respaldo para que la revisen y sume su punto.`
+            : `${r.codigo} quedó realizada. No requiere validación porque no suma puntaje.`,
+          showCancelButton: Boolean(r.validacion), cancelButtonText: 'Más tarde',
+          confirmButtonText: r.validacion ? 'Adjuntar evidencia' : 'Aceptar' })
+          .then((s) => { if(s.isConfirmed && r.validacion) SGREvidencias.abrir(r.id); });
       }
       return true;
     } catch(err) {
@@ -247,5 +251,6 @@
   try { guardada = localStorage.getItem(CLAVE_VISTA) || 'lista'; } catch(e) { /* sin almacenamiento */ }
   ponerVista(guardada);
 
+  document.addEventListener('sgr:validacion', cargar);
   cargar();
 })();

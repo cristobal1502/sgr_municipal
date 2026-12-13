@@ -13,6 +13,7 @@ from django.utils import timezone
 from . import matriz as M
 from . import permisos as P
 from .api import BUSQUEDA_MAX_EXPORTAR, ErrorApi, atenciones_visibles, filtrar_busqueda
+from .evidencias import pendientes, por_completar
 from .indicadores import indicadores, trimestre_por_crear
 from .models import (
     Atencion, Delegacion, ItemMeta, OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
@@ -103,6 +104,8 @@ def contexto_dashboard(user, delegacion=None):
         'delegacion_activa': delegacion,
         'kpi': indicadores(user, atenciones, delegacion),
         'trimestre_pendiente': trimestre_por_crear(),
+        'n_por_validar': pendientes(atenciones).count() if P.tiene_permiso(user, P.PERM_VALIDAR) else 0,
+        'n_por_completar': por_completar(atenciones.filter(responsable=user)).count(),
     }
 
     if tipo == P.DASH_ADMINISTRADOR:
@@ -159,6 +162,14 @@ def cambiar_delegacion(request):
 @login_required
 def agenda(request):
     return render(request, 'dashboard/agenda.html')
+
+
+@login_required
+def validacion(request):
+    """Bandeja del verificador (datos por API)."""
+    if not P.tiene_permiso(request.user, P.PERM_VALIDAR):
+        raise PermissionDenied
+    return render(request, 'dashboard/validacion.html')
 
 
 @login_required

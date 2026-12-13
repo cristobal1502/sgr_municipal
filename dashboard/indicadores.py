@@ -73,10 +73,12 @@ def indicadores(user, atenciones, delegacion=None):
 
     del_trimestre = atenciones.filter(fecha__range=(desde, hasta))
     compromisos = del_trimestre.count()
+    por_validar = atenciones.filter(ejecutada_el__range=(desde, hasta), validacion=Atencion.POR_VALIDAR).count()
     realizados = del_trimestre.filter(etapa=Atencion.REALIZADO).count()
     return {
         'hay_metas': bool(todas_las_filas),
         'cumplimiento': M.totales(todas_las_filas),
+        'por_validar': por_validar,  # realizadas que todavía no suman su punto
         'compromisos': compromisos,
         'realizados': realizados,
         'pct_realizados': round(realizados * 100 / compromisos) if compromisos else None,

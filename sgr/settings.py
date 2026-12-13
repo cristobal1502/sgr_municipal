@@ -121,6 +121,10 @@ STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'  # destino de: python manage.py collectstatic
 
+# Evidencias (fotos y PDF). Quedan fuera de los estáticos a propósito: solo se descargan por la aplicación,
+# que revisa sesión y alcance. No publicar esta carpeta en nginx.
+MEDIA_ROOT = os.environ.get('MEDIA_ROOT', BASE_DIR / 'media')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 LOGIN_URL = 'login'

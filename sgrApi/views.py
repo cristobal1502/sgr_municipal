@@ -14,10 +14,13 @@ Reparto del trabajo (2 personas):
     Persona 2: ItemMetaViewSet, OrganizacionViewSet    + transacción ReclamoViewSet
 """
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -25,6 +28,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenBlacklistView, TokenObtainPairView, TokenRefreshView
 
 from dashboard import api as reglas
+from dashboard import evidencias as EV
 from dashboard import permisos as P
 from dashboard.models import Atencion, Reclamo
 
@@ -182,8 +186,9 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
             'clasificacion': 'Atención ciudadana', 'tipoNombre': 'Atención inicial', 'subNombre': 'Ficha FIBE',
             'itemNombre': 'Atención social', 'delegacionNombre': 'Centro',
             'responsableNombre': 'Juan Pérez', 'beneficiario': 'Persona natural', 'organizacionId': None,
-            'organizacionNombre': '', 'fechaCompromiso': '2026-12-03', 'etapa': 'Realizado',
-            'ejecutadaEl': '2026-11-26', 'puntaje': 1, 'topeAlcanzado': False, 'vencido': False,
+            'organizacionNombre': '', 'fechaCompromiso': None, 'etapa': 'Realizado',
+            'ejecutadaEl': '2026-11-26', 'puntaje': 0, 'topeAlcanzado': False,
+            'validacion': 'Por validar', 'evidencias': 0, 'vencido': False,
             'alerta': None},
     errores_400=[('telefono_invalido', 'telefono', ''), ('sub_no_corresponde', 'subId', ''),
                  ('fecha_futura', 'fecha', ''), ('limite_diario', 'fecha', '7'),
@@ -191,17 +196,19 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
     nota_lectura=('Según el alcance del rol: «Propio» ve las suyas, «Delegación» las de sus delegaciones y '
                   '«Todas las delegaciones» todas. ' + NOTA_SENSIBLE),
     nota_escritura=('Requiere «Registrar actividades». Máximo 7 actividades por funcionario al día, y solo '
-                    'fechas de semanas abiertas (hasta el lunes siguiente). El puntaje (tope 120% del ítem) '
-                    'se calcula solo. Al editar: no se puede devolver una Ejecutada a Preparación (409) ni '
+                    'fechas de semanas abiertas (hasta el lunes siguiente). El punto se suma solo cuando un '
+                    'verificador aprueba la evidencia (tope 120% del ítem). Al editar: no se puede devolver una Ejecutada a Preparación (409) ni '
                     'editar una de semana cerrada (409). El trimestre de la fecha debe estar creado (409).'),
-    extra={'nota_borrar': 'Solo si su semana no está cerrada (409 en otro caso).',
+    extra={'nota_borrar': 'Solo si su semana no está cerrada y ningún verificador la ha revisado (409 en otro caso).',
            'e409_update': _error('Semana cerrada, o se intentó devolver una Ejecutada a Preparación.',
                                  ('semana_cerrada', 'fecha', '2026-11-16'),
-                                 ('ya_ejecutada', 'estado', 'Una actividad ejecutada no puede volver a Preparación.'))},
-    e409_borrar=_error('La semana de la actividad ya está cerrada.', ('semana_cerrada', 'fecha', '2026-11-16')),
+                                 ('ya_ejecutada', 'estado', 'Una actividad ejecutada no puede volver a Preparación.'),
+                                 ('ya_validada', None, 'La actividad ya fue aprobada: no se puede modificar.'))},
+    e409_borrar=_error('La semana ya está cerrada, o un verificador ya la revisó.',
+                       ('semana_cerrada', 'fecha', '2026-11-16'), ('ya_validada', None, '')),
 )
 class AtencionViewSet(BaseViewSet):
-    """Transacción: registro de atenciones / actividades (suman puntaje a la Matriz SGR)."""
+    """Transacción: registro de atenciones / actividades (suman a la Matriz SGR al aprobar su evidencia)."""
     serializer_completo = S.AtencionSerializer
     serializer_basico = S.AtencionBasicaSerializer
     permiso_escritura = P.PERM_REGISTRAR
@@ -215,7 +222,62 @@ class AtencionViewSet(BaseViewSet):
         limite = reglas.limite_ingreso(atencion.fecha)
         if timezone.localdate() > limite:
             raise reglas.ErrorApi('semana_cerrada', 'fecha', limite.isoformat(), status=409)
+        EV.exigir_sin_revisar(atencion)
         atencion.delete()
+
+    # ---- evidencias y validación (las reglas están en dashboard/evidencias.py)
+    @extend_schema(methods=['GET'], tags=['Atenciones'], summary='Listar las evidencias de una atención',
+                   responses={200: S.EvidenciaSerializer(many=True), 401: E401, 404: E404})
+    @extend_schema(methods=['POST'], tags=['Atenciones'], summary='Adjuntar una evidencia',
+                   description='Requiere «Registrar actividades». Si estaba rechazada o en corrección, vuelve a '
+                               '«Por validar».',
+                   request={'multipart/form-data': S.EvidenciaSubirSerializer},
+                   responses={201: S.EvidenciaSerializer, 401: E401, 403: E403, 404: E404,
+                              400: _error('Archivo inválido.', ('archivo_formato', 'archivo', 'JPG, PNG o PDF'),
+                                          ('archivo_grande', 'archivo', '10')),
+                              409: _error('La actividad no admite evidencias ahora.', ('no_realizada', None, ''),
+                                          ('ya_validada', None, ''))})
+    @action(detail=True, methods=['get', 'post'], url_path='evidencias', pagination_class=None,
+            parser_classes=[MultiPartParser])
+    def evidencias(self, request, pk=None):
+        atencion = self.get_object()
+        if request.method == 'GET':
+            return Response([EV.serializar_evidencia(e) for e in atencion.evidencias.select_related('subida_por')])
+        evidencia = EV.agregar_evidencia(atencion.pk, request.FILES.get('archivo'), request.user)
+        return Response(EV.serializar_evidencia(evidencia), status=status.HTTP_201_CREATED)
+
+    @extend_schema(tags=['Atenciones'], summary='Descargar una evidencia',
+                   responses={(200, 'application/octet-stream'): OpenApiTypes.BINARY, 401: E401, 404: E404})
+    @action(detail=True, methods=['get'], url_path=r'evidencias/(?P<evidencia_id>\d+)')
+    def archivo(self, request, pk=None, evidencia_id=None):
+        evidencia = self.get_object().evidencias.filter(pk=evidencia_id).first()
+        if evidencia is None:
+            raise NotFound
+        return EV.respuesta_archivo(evidencia)
+
+    @extend_schema(tags=['Atenciones'], summary='Validar una atención',
+                   description='Requiere «Validar evidencias». Aprobar suma el punto; pedir corrección o rechazar '
+                               'exige una observación. Nadie valida una actividad propia, que registró o a la que '
+                               'le subió evidencia. Una aprobada solo se puede rechazar (anula el punto).',
+                   request=S.ValidarSerializer,
+                   examples=[OpenApiExample('Aprobar', value={'resultado': 'Aprobada'}, request_only=True),
+                             OpenApiExample('Pedir corrección', request_only=True,
+                                            value={'resultado': 'Corrección solicitada',
+                                                   'observacion': 'La foto no muestra el lugar.'})],
+                   responses={200: S.AtencionSerializer, 401: E401, 404: E404,
+                              400: _error('Datos inválidos.', ('campo_vacio', 'observacion', '')),
+                              403: _error('Sin permiso, o es una actividad propia.', ('prohibido', None, ''),
+                                          ('validacion_propia', None, '')),
+                              409: _error('No se puede decidir ahora.', ('sin_evidencia', None, ''),
+                                          ('ya_validada', None, ''))})
+    @action(detail=True, methods=['post'], url_path='validar', permiso_escritura=P.PERM_VALIDAR)
+    def validar(self, request, pk=None):
+        atencion = self.get_object()
+        datos = request.data if isinstance(request.data, dict) else {}
+        alerta = EV.resolver(atencion.pk, request.user, datos.get('resultado'), datos.get('observacion'))
+        atencion = self.get_queryset().get(pk=atencion.pk)
+        atencion.alerta = alerta
+        return Response(self.get_serializer(atencion).data)
 
 
 # ====================================================== PERSONA 2

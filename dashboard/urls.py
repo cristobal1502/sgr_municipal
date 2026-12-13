@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api, views
+from . import api, evidencias, views
 
 urlpatterns = [
     # Pantallas
@@ -8,6 +8,7 @@ urlpatterns = [
     path('agenda/', views.agenda, name='agenda'),
     path('busqueda/', views.busqueda, name='busqueda'),
     path('busqueda/imprimir/', views.busqueda_imprimir, name='busqueda_imprimir'),
+    path('validacion/', views.validacion, name='validacion'),
     path('organizaciones/', views.organizaciones, name='organizaciones'),
     path('matriz/', views.matriz, name='matriz'),
     path('delegacion/', views.cambiar_delegacion, name='cambiar_delegacion'),
@@ -22,6 +23,10 @@ urlpatterns = [
     path('api/atenciones/', api.atenciones, name='api_atenciones'),
     path('api/atenciones/<int:pk>/ejecutar/', api.ejecutar_atencion, name='api_ejecutar_atencion'),
     path('api/atenciones/<int:pk>/etapa/', api.mover_etapa, name='api_mover_etapa'),
+    path('api/atenciones/<int:pk>/validacion/', evidencias.validacion, name='api_validacion'),
+    path('api/atenciones/<int:pk>/evidencias/', evidencias.subir, name='api_subir_evidencia'),
+    path('api/evidencias/<int:pk>/', evidencias.archivo, name='api_evidencia'),
+    path('api/validacion/', evidencias.lista, name='api_validaciones'),
     path('api/tubo/', api.tubo, name='api_tubo'),
     path('api/organizaciones/por-rut/', api.organizaciones_rut, name='api_organizaciones_rut'),
     path('api/matriz/', api.matriz_equipo, name='api_matriz'),

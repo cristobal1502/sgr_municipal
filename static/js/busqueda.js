@@ -161,8 +161,8 @@
         <td>${SGR.esc(a.solicitante)}${a.telefono ? `<br><span class="cell-sub">${SGR.esc(a.telefono)}</span>` : ''}${
           a.clasificacion === 'Otra gestión' ? '<br><span class="tag-otra-gestion">Otra gestión</span>' : ''}</td>
         <td>${a.itemNombre ? SGR.esc(a.itemNombre) : '<span class="cell-sub">Sin ítem</span>'}<br>${
-          a.estado !== 'Ejecutada' ? '<span class="cell-sub">En preparación</span>'
-            : a.puntaje ? '<span class="puntaje-cell">+1 pto</span>' : '<span class="cell-sub">0 pts</span>'}</td>
+          a.estado !== 'Ejecutada' ? '<span class="cell-sub">Pendiente</span>'
+            : `${SGREvidencias.resumen(a)}<div class="evi-accion">${SGREvidencias.boton(a)}</div>`}</td>
         <td>${SGR.esc(a.descripcion)}</td>
       </tr>
     `).join('');

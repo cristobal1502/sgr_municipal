@@ -5,4 +5,5 @@ entornito/
 venv/
 .env
 staticfiles/
+media/
 .vscode/

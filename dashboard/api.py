@@ -33,7 +33,7 @@ from login.utils import enviar_correo_seguro, generar_password_temporal, validar
 from . import matriz as M
 from . import permisos as P
 from .models import (
-    Atencion, Ausencia, Delegacion, Felicitacion, ItemMeta, Reclamo,
+    Atencion, Ausencia, Delegacion, Evidencia, Felicitacion, ItemMeta, Reclamo,
     OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
 )
 
@@ -757,6 +757,7 @@ def serializar_atencion(a):
         'itemId': a.item_id, 'itemNombre': a.item.nombre if a.item_id else '',
         'estado': a.estado, 'ejecutadaEl': a.ejecutada_el.isoformat() if a.ejecutada_el else None,
         'puntaje': a.puntaje, 'topeAlcanzado': a.tope_alcanzado,
+        'validacion': a.validacion, 'evidencias': len(a.evidencias.all()),
         'tipoId': a.tipo_id, 'tipoNombre': a.tipo.nombre,
         'subId': a.subatencion_id, 'subNombre': a.subatencion.nombre,
         'descripcion': a.descripcion,
@@ -780,6 +781,7 @@ def esta_vencida(a, hoy=None):
 
 def atenciones_visibles(user):
     qs = Atencion.objects.select_related('tipo', 'subatencion', 'delegacion', 'responsable', 'item', 'organizacion')
+    qs = qs.prefetch_related('evidencias')
     alcance = P.alcance_de(user)
     if alcance == P.ALCANCE_TODAS:
         return qs
@@ -978,6 +980,8 @@ def _validar_atencion(datos, user, excluir=None):
             raise ErrorApi('fecha_invalida', 'fechaCompromiso')
         if plazo < fecha:
             raise ErrorApi('plazo_anterior', 'fechaCompromiso')
+    elif estado == Atencion.EJECUTADA:
+        plazo = None  # ya se realizó: no hay compromiso que vigilar
     else:
         plazo = fecha + timedelta(days=Atencion.PLAZO_DIAS)
 
@@ -1003,13 +1007,13 @@ def atenciones(request):
 
 
 def crear_atencion(valores, user):
-    """Guarda una actividad ya validada con su código correlativo y su puntaje.
+    """Guarda una actividad ya validada con su código correlativo. Si ya se realizó, queda por validar.
     Devuelve (atencion, alerta). La usan la API web y la API REST (sgrApi)."""
     for _ in range(3):  # reintento por si dos personas toman el mismo correlativo a la vez
         try:
             with transaction.atomic():
                 atencion = Atencion(codigo=siguiente_codigo(Atencion, 'AT'), creado_por=user, **valores)
-                alerta = M.asignar_puntaje(atencion)
+                alerta = M.pedir_validacion(atencion)
                 atencion.save()
             return atencion, alerta
         except IntegrityError:
@@ -1034,7 +1038,7 @@ def _fecha_ejecucion(texto, atencion):
 
 
 def marcar_ejecutada(pk, dia):
-    """Pasa una actividad a Ejecutada / Realizado y calcula su puntaje. Bloquea la fila mientras tanto."""
+    """Pasa una actividad a Ejecutada / Realizado y la deja por validar. Bloquea la fila mientras tanto."""
     with transaction.atomic():
         atencion = Atencion.objects.select_for_update().select_related('item', 'responsable').get(pk=pk)
         if atencion.estado == Atencion.EJECUTADA:
@@ -1042,8 +1046,8 @@ def marcar_ejecutada(pk, dia):
         atencion.estado = Atencion.EJECUTADA
         atencion.etapa = Atencion.REALIZADO
         atencion.ejecutada_el = dia
-        alerta = M.asignar_puntaje(atencion)
-        atencion.save(update_fields=['estado', 'etapa', 'ejecutada_el', 'puntaje', 'tope_alcanzado'])
+        alerta = M.pedir_validacion(atencion)
+        atencion.save(update_fields=['estado', 'etapa', 'ejecutada_el', 'validacion', 'puntaje', 'tope_alcanzado'])
     return alerta
 
 
@@ -1051,7 +1055,7 @@ def marcar_ejecutada(pk, dia):
 @con_errores
 @require_http_methods(['POST'])
 def ejecutar_atencion(request, pk):
-    """Marca como ejecutada una actividad registrada en preparación. Desde ahí puede sumar puntaje."""
+    """Marca como ejecutada una actividad registrada en preparación. Suma cuando se apruebe su evidencia."""
     exigir(request, P.PERM_REGISTRAR)
     atencion = atenciones_visibles(request.user).filter(pk=pk).first()
     if atencion is None:
@@ -1123,7 +1127,7 @@ def tubo(request):
 @require_http_methods(['POST'])
 def mover_etapa(request, pk):
     """Mueve una actividad entre las etapas del tubo. Llevarla a «Realizado» la marca como
-    ejecutada (y suma su punto si corresponde). Una actividad realizada ya no se puede devolver."""
+    ejecutada y la deja por validar. Una actividad realizada ya no se puede devolver."""
     if not puede_mover_tubo(request.user):
         raise ErrorApi('prohibido', status=403)
     atencion = atenciones_visibles(request.user).filter(pk=pk).first()
@@ -1235,6 +1239,7 @@ def filtrar_busqueda(user, params):
         qs = qs.filter(Q(codigo__icontains=palabra) | Q(solicitante__icontains=palabra)
                        | Q(telefono__icontains=palabra) | Q(rut__icontains=palabra)
                        | Q(organizacion__nombre__icontains=palabra)
+                       | Q(pk__in=Evidencia.objects.filter(codigo__iexact=palabra).values('atencion'))
                        | Q(descripcion__icontains=palabra) | Q(tipo__nombre__icontains=palabra)
                        | Q(subatencion__nombre__icontains=palabra))
 
@@ -1288,7 +1293,7 @@ def opciones_busqueda(request):
 
 COLUMNAS_EXPORTAR = ['Código', 'Fecha', 'Funcionario', 'Delegación', 'Tipo de atención',
                      'Sub atención', 'Solicitante', 'RUT', 'Teléfono', 'Organización', 'Clasificación', 'Ítem / meta', 'Estado',
-                     'Puntaje', 'Descripción']
+                     'Validación', 'Puntaje', 'Descripción']
 
 
 def filas_exportar(qs):
@@ -1296,7 +1301,7 @@ def filas_exportar(qs):
         yield [a.codigo, a.fecha, P.nombre_visible(a.responsable), a.delegacion.nombre,
                a.tipo.nombre, a.subatencion.nombre, a.solicitante, a.rut, a.telefono,
                a.organizacion.nombre if a.organizacion_id else '', a.clasificacion,
-               a.item.nombre if a.item_id else '', a.estado, a.puntaje, a.descripcion]
+               a.item.nombre if a.item_id else '', a.estado, a.validacion, a.puntaje, a.descripcion]
 
 
 @api_login_requerido

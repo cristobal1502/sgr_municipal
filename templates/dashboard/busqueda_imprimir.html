@@ -59,7 +59,7 @@
         <td>{{ a.delegacion.nombre }}</td>
         <td>{{ a.tipo.nombre }}<br><span class="sub">{{ a.subatencion.nombre }}</span></td>
         <td>{{ a.solicitante }}{% if a.telefono %}<br><span class="sub">{{ a.telefono }}</span>{% endif %}{% if a.clasificacion == 'Otra gestión' %}<br><span class="sub">Otra gestión</span>{% endif %}</td>
-        <td>{{ a.item.nombre|default:"Sin ítem" }}<br><span class="sub">{% if a.estado != 'Ejecutada' %}En preparación{% else %}{{ a.puntaje }} pto{{ a.puntaje|pluralize:"s" }}{% endif %}</span></td>
+        <td>{{ a.item.nombre|default:"Sin ítem" }}<br><span class="sub">{% if a.estado != 'Ejecutada' %}Pendiente{% else %}{{ a.puntaje }} pto{{ a.puntaje|pluralize:"s" }}{% if a.validacion %} · {{ a.validacion }}{% endif %}{% endif %}</span></td>
         <td>{{ a.descripcion }}</td>
       </tr>
       {% empty %}

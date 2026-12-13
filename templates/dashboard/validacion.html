@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SGR Municipal — Validación de evidencias</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/styles.css">
+<script>try{if(localStorage.getItem('sgr.menu')==='contraido')document.documentElement.classList.add('sidebar-collapsed')}catch(e){}</script>
+</head>
+<body data-api="{% url 'api_raiz' %}" data-csrf="{{ csrf_token }}" data-login-url="{% url 'login' %}">
+
+<header class="topbar">
+  <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-controls="menuLateral" aria-expanded="true" aria-label="Contraer menú">
+    <svg class="icono-cerrar" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/></svg>
+    <svg class="icono-abrir" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M14 10l2 2-2 2"/></svg>
+  </button>
+  <div class="brand">
+    <span class="mark">SGR</span>
+    SGR Municipal
+  </div>
+  <div class="divider-v"></div>
+  <div class="delegacion-wrap" id="delegacionSelect" data-delegacion-activa="{{ sgr_delegacion_activa_id }}">
+    {% if sgr_delegaciones|length > 1 %}
+    <button type="button" class="delegacion-select" id="delegacionBtn" aria-haspopup="true" aria-expanded="false" aria-controls="delegacionMenu" title="Cambiar delegación">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
+      <span class="full">Delegación <strong>{{ sgr_delegacion }}</strong></span>
+      <svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <form class="delegacion-menu" id="delegacionMenu" method="post" action="{% url 'cambiar_delegacion' %}" hidden>
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <div class="delegacion-menu-titulo">Ver datos de</div>
+      <button type="submit" name="delegacion" value="" class="delegacion-opcion{% if not sgr_delegacion_activa_id %} activa{% endif %}">{{ sgr_delegacion_todas }}</button>
+      {% for d in sgr_delegaciones %}
+      <button type="submit" name="delegacion" value="{{ d.pk }}" class="delegacion-opcion{% if d.pk == sgr_delegacion_activa_id %} activa{% endif %}">{{ d.nombre }}</button>
+      {% endfor %}
+    </form>
+    {% else %}
+    <div class="delegacion-select fija">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.5-7-12a7 7 0 0 1 14 0c0 5.5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>
+      <span class="full">Delegación <strong>{{ sgr_delegacion }}</strong></span>
+    </div>
+    {% endif %}
+  </div>
+  <div class="topbar-spacer"></div>
+  <div class="user-block">
+    <div class="user-avatar">{{ sgr_iniciales }}</div>
+    <div class="user-text">
+      <span class="name">{{ sgr_nombre }}</span>
+      <span class="role">{{ sgr_rol }}</span>
+    </div>
+    <a class="logout-btn" href="{% url 'logout' %}">Salir</a>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="sidebar" id="menuLateral" aria-label="Menú principal">
+    <div class="nav-group-label">Trabajo</div>
+    <a class="nav-item" href="{% url 'dashboard' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+      Mi panel
+    </a>
+    <a class="nav-item" href="{% url 'agenda' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
+      Agenda (tubo)
+    </a>
+    <a class="nav-item" href="{% url 'ingreso_atencion' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2"/><path d="M12 11v6M9 14h6"/></svg>
+      Ingreso de atención
+    </a>
+    {% if sgr_puede_validar %}
+    <a class="nav-item active" href="{% url 'validacion' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/></svg>
+      Validación
+    </a>
+    {% endif %}
+    <a class="nav-item" href="{% url 'busqueda' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      Búsqueda / filtro
+    </a>
+    <a class="nav-item" href="{% url 'organizaciones' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M14.5 14.2c.8-.3 1.6-.4 2.5-.4 2.8 0 5 2.2 5 5"/></svg>
+      Organizaciones
+    </a>
+    <a class="nav-item" href="{% url 'matriz' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      Matriz SGR
+    </a>
+    <div class="nav-group-label">Sistema</div>
+    {% if sgr_puede_admin %}
+    <a class="nav-item" href="{% url 'administracion' sgr_admin_inicial %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.36.36.68.64.92"/></svg>
+      Administración
+      <span class="nav-tag">admin</span>
+    </a>
+    {% endif %}
+    <a class="nav-item" href="{% url 'configuraciones' %}">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+      Configuraciones
+    </a>
+    <div class="sidebar-foot">SGR Municipal · v2.4<br>Municipalidad de La Serena</div>
+  </nav>
+
+  <main class="content content-wide">
+    <div class="page-heading">
+      <div>
+        <h1>Validación de evidencias</h1>
+        <div class="subtitle">Revisa el respaldo de cada actividad realizada. El punto se suma a la Matriz SGR cuando la apruebas.</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="summary-strip" id="resumen">
+        <button type="button" class="summary-cell" data-estado="Por validar"><span class="summary-value">0</span><span class="summary-label">Por validar</span></button>
+        <button type="button" class="summary-cell" data-estado="Sin evidencia"><span class="summary-value">0</span><span class="summary-label">Sin evidencia</span></button>
+        <button type="button" class="summary-cell" data-estado="Corrección solicitada"><span class="summary-value">0</span><span class="summary-label">En corrección</span></button>
+        <button type="button" class="summary-cell" data-estado="Rechazada"><span class="summary-value">0</span><span class="summary-label">Rechazadas</span></button>
+        <button type="button" class="summary-cell" data-estado="Aprobada"><span class="summary-value">0</span><span class="summary-label">Aprobadas</span></button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="filters-bar">
+        <div class="filter-field filter-field-grow">
+          <label for="filtroTexto">Buscar</label>
+          <input type="text" id="filtroTexto" class="filtro-texto" placeholder="Código de actividad o evidencia, funcionario, descripción…" maxlength="100">
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="history-table">
+          <thead><tr><th style="width:80px;">Código</th><th style="width:100px;">Realizada</th><th>Funcionario</th><th>Ítem</th><th>Descripción</th><th style="width:100px;">Evidencia</th></tr></thead>
+          <tbody id="listaBody"></tbody>
+        </table>
+      </div>
+      <p class="empty-state" id="emptyState" style="display:none;"></p>
+    </div>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="/static/js/api.js"></script>
+<script src="/static/js/evidencias.js"></script>
+<script src="/static/js/bandeja_validacion.js"></script>
+<script src="/static/js/layout.js"></script>
+</body>
+</html>

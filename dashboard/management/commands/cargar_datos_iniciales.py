@@ -184,7 +184,7 @@ class Command(BaseCommand):
             for codigo, sol, tel, item, tipo, sub, desc, deleg, resp, fecha in demo:
                 Atencion.objects.get_or_create(codigo=codigo, defaults={
                     'item': ItemMeta.objects.get(codigo=item), 'estado': Atencion.EJECUTADA,
-                    'ejecutada_el': fecha, 'puntaje': 1, 'etapa': Atencion.REALIZADO,
+                    'ejecutada_el': fecha, 'validacion': Atencion.APROBADA, 'puntaje': 1, 'etapa': Atencion.REALIZADO,
                     'fecha_compromiso': fecha + timedelta(days=Atencion.PLAZO_DIAS),
                     'solicitante': sol, 'telefono': tel, 'tipo': tipos[tipo], 'subatencion': subs[sub], 'descripcion': desc,
                     'delegacion': dels[deleg], 'responsable': resp, 'fecha': fecha, 'creado_por': admin_user})
