@@ -277,8 +277,9 @@ class ItemsYMetas(BaseApi):
 
 
 DIRECTIVA = {'presidente': {'nombre': 'Ana Soto', 'rut': '10.234.567-3', 'telefono': '+56 9 1111 1111'},
-             'tesorero': {'nombre': 'Luis Mena', 'rut': '11.345.678-7', 'telefono': '+56 9 2222 2222'},
-             'secretario': {'nombre': 'Eva Díaz', 'rut': '12.456.789-0', 'telefono': '+56 9 3333 3333'}}
+             'cargos': [{'cargo': 'Tesorero(a)', 'nombre': 'Luis Mena', 'rut': '11.345.678-7',
+                         'telefono': '+56 9 2222 2222'},
+                        {'cargo': 'Director de deportes', 'nombre': 'Eva Díaz'}]}
 
 
 class Organizaciones(BaseApi):
@@ -295,6 +296,8 @@ class Organizaciones(BaseApi):
         self.assertEqual(r.status_code, 201, r.content)
         org = r.json()
         self.assertEqual(org['directiva']['presidente']['rut'], '10.234.567-3')
+        self.assertEqual(org['directiva']['cargos'][1],
+                         {'cargo': 'Director de deportes', 'nombre': 'Eva Díaz', 'rut': '', 'telefono': ''})
         url = API + f'organizaciones/{org["id"]}/'
         r = self.client.put(url, self.organizacion(codigo=org['codigo'], nombre='Club Deportivo Faro Norte'),
                             format='json')
@@ -307,6 +310,7 @@ class Organizaciones(BaseApi):
         self.entrar('juan.perez')
         directiva = self.client.get(API + f'organizaciones/{org.pk}/').json()['directiva']
         self.assertEqual(directiva['presidente'], {'nombre': 'Rosa Álvarez'})
+        self.assertEqual(directiva['cargos'][0], {'cargo': 'Tesorero(a)', 'nombre': 'Pedro Contreras'})
         self.entrar_admin()
         directiva = self.client.get(API + f'organizaciones/{org.pk}/').json()['directiva']
         self.assertEqual(directiva['presidente'],
@@ -317,9 +321,9 @@ class Organizaciones(BaseApi):
         mala = {**DIRECTIVA, 'presidente': {**DIRECTIVA['presidente'], 'rut': '10.234.567-0'}}
         r = self.client.post(API + 'organizaciones/', self.organizacion(directiva=mala), format='json')
         self.assertError(r, 400, 'rut_invalido', 'directiva.presidente.rut')
-        repetida = {**DIRECTIVA, 'tesorero': {**DIRECTIVA['tesorero'], 'rut': '10.234.567-3'}}
+        repetida = {**DIRECTIVA, 'cargos': [{**DIRECTIVA['cargos'][0], 'rut': '10.234.567-3'}]}
         r = self.client.post(API + 'organizaciones/', self.organizacion(directiva=repetida), format='json')
-        self.assertError(r, 400, 'rut_repetido', 'directiva.tesorero.rut')
+        self.assertError(r, 400, 'rut_repetido', 'directiva.cargos.0.rut')
 
     def test_permisos(self):
         self.entrar('juan.perez')  # sin «Gestionar organizaciones» ni catálogos

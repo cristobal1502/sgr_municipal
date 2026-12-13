@@ -315,8 +315,9 @@ class ItemMetaViewSet(RecursoViewSet):
 
 
 EJ_DIRECTIVA = {'presidente': {'nombre': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono': '+56 9 6001 4001'},
-                'tesorero': {'nombre': 'Pedro Contreras', 'rut': '11.345.678-7', 'telefono': '+56 9 6002 4002'},
-                'secretario': {'nombre': 'Lucía Rivas', 'rut': '12.456.789-0', 'telefono': '+56 9 6003 4003'}}
+                'cargos': [{'cargo': 'Tesorero(a)', 'nombre': 'Pedro Contreras', 'rut': '11.345.678-7',
+                            'telefono': '+56 9 6002 4002'},
+                           {'cargo': 'Directora de deportes', 'nombre': 'Lucía Rivas', 'rut': '', 'telefono': ''}]}
 EJ_ORGANIZACION = {'nombre': 'Club Deportivo El Faro', 'tipo': 'Funcional',
                    'subcategoria': 'Organización Deportiva', 'delegacionId': 1, 'sector': 'Centro',
                    'directiva': EJ_DIRECTIVA, 'telefono': '+56 9 5555 7777',
@@ -327,12 +328,13 @@ EJ_ORGANIZACION = {'nombre': 'Club Deportivo El Faro', 'tipo': 'Funcional',
     'Organizaciones comunitarias', 'una organización', 'organizaciones comunitarias', S.OrganizacionSerializer,
     entrada=EJ_ORGANIZACION,
     salida={'id': 7, 'codigo': 'ORG-007', **EJ_ORGANIZACION, 'delegacionNombre': 'Centro'},
-    errores_400=[('rut_invalido', 'directiva.presidente.rut', ''), ('rut_repetido', 'directiva.tesorero.rut', ''),
+    errores_400=[('rut_invalido', 'directiva.presidente.rut', ''), ('rut_repetido', 'directiva.cargos.0.rut', ''),
                  ('campo_vacio', 'subcategoria', '')],
     nota_lectura='Cualquier usuario autenticado. ' + NOTA_SENSIBLE +
                  ' En la vista básica la directiva muestra solo los nombres.',
     nota_escritura=('Requiere «Administrar catálogos» o «Gestionar organizaciones», y solo en tus delegaciones '
-                    '(403 en otro caso). La directiva exige nombre, RUT válido y teléfono para los 3 cargos.'),
+                    '(403 en otro caso). La directiva exige nombre, RUT válido y teléfono del presidente(a); '
+                    'en los demás cargos (opcionales, máximo 4) basta el cargo y el nombre.'),
     extra={'nota_borrar': 'Solo organizaciones de tus delegaciones.'},
 )
 class OrganizacionViewSet(RecursoViewSet):

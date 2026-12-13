@@ -4,6 +4,10 @@
    todo se lee y se guarda en la base de datos a través de /api/.
    Lee de <body>: data-api (URL base), data-csrf y data-login-url.
    ============================================================ */
+// Ninguna ventana se cierra al hacer clic afuera: al seleccionar texto con el mouse y soltarlo
+// fuera del recuadro se perdía lo escrito. Se cierran con sus botones o con Escape.
+if(window.Swal) window.Swal = window.Swal.mixin({ allowOutsideClick: false });
+
 const SGR = (() => {
   const BASE = document.body.dataset.api || '/api/';
   const CSRF = document.body.dataset.csrf || '';

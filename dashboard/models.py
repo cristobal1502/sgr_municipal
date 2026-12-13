@@ -310,7 +310,6 @@ class OrganizacionComunitaria(models.Model):
         'Centro de Madres, Cultural o Agrupación Juvenil',
         'Comité de Vecinos, Allegados o Seguridad',
     ]
-    CARGOS = [('presidente', 'Presidente(a)'), ('tesorero', 'Tesorero(a)'), ('secretario', 'Secretario(a)')]
     VERIFICADO = 'Verificado'
     PENDIENTE = 'Pendiente de revisión'
     VERIFICACIONES = [(VERIFICADO, VERIFICADO), (PENDIENTE, PENDIENTE)]
@@ -321,18 +320,13 @@ class OrganizacionComunitaria(models.Model):
     subcategoria = models.CharField(max_length=60, blank=True, choices=[(s, s) for s in SUBCATEGORIAS])
     delegacion = models.ForeignKey(Delegacion, on_delete=models.PROTECT, related_name='organizaciones')
     sector = models.CharField(max_length=120)
-    # Directiva: presidente, tesorero y secretario, cada uno con nombre, RUT (12.345.678-9) y teléfono.
-    # Los tres RUT deben ser distintos dentro de la organización; una persona sí puede
+    # Directiva: el presidente(a) es obligatorio, con nombre, RUT (12.345.678-9) y teléfono.
+    # Los demás cargos son opcionales y de nombre libre (modelo Dirigente).
+    # Los RUT no se repiten dentro de la organización; una persona sí puede
     # ser dirigente de dos organizaciones distintas.
     presidente_nombre = models.CharField(max_length=150, blank=True)
     presidente_rut = models.CharField(max_length=12, blank=True, db_index=True)
     presidente_telefono = models.CharField(max_length=30, blank=True)
-    tesorero_nombre = models.CharField(max_length=150, blank=True)
-    tesorero_rut = models.CharField(max_length=12, blank=True, db_index=True)
-    tesorero_telefono = models.CharField(max_length=30, blank=True)
-    secretario_nombre = models.CharField(max_length=150, blank=True)
-    secretario_rut = models.CharField(max_length=12, blank=True, db_index=True)
-    secretario_telefono = models.CharField(max_length=30, blank=True)
     telefono = models.CharField(max_length=30, blank=True)
     verificacion = models.CharField(max_length=30, choices=VERIFICACIONES, default=PENDIENTE)
     activo = models.BooleanField(default=True)
@@ -344,6 +338,24 @@ class OrganizacionComunitaria(models.Model):
 
     def __str__(self):
         return f'{self.codigo} · {self.nombre}'
+
+
+class Dirigente(models.Model):
+    """Cargo adicional de la directiva (tesorero, secretario, director, ...). El nombre del cargo
+    es libre; el RUT y el teléfono son opcionales."""
+    MAXIMO = 4  # por organización, sin contar al presidente(a)
+
+    organizacion = models.ForeignKey(OrganizacionComunitaria, on_delete=models.CASCADE, related_name='dirigentes')
+    cargo = models.CharField(max_length=60)
+    nombre = models.CharField(max_length=150)
+    rut = models.CharField(max_length=12, blank=True, db_index=True)
+    telefono = models.CharField(max_length=30, blank=True)
+
+    class Meta:
+        ordering = ['pk']
+
+    def __str__(self):
+        return f'{self.cargo}: {self.nombre}'
 
 
 class Ausencia(models.Model):

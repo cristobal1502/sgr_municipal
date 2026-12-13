@@ -654,8 +654,8 @@ class ReglasMatrizSGR(BaseApi):
 
 DIRECTIVA_OK = {
     'presidente': {'nombre': 'Ana Soto', 'rut': '20.111.222-2', 'telefono': '+56 9 1111 1111'},
-    'tesorero': {'nombre': 'Beto Lara', 'rut': '7.654.321-6', 'telefono': '+56 9 2222 2222'},
-    'secretario': {'nombre': 'Cata Mora', 'rut': '15.555.555-6', 'telefono': '(51) 233 4455'},
+    'cargos': [{'cargo': 'Tesorero(a)', 'nombre': 'Beto Lara', 'rut': '7.654.321-6', 'telefono': '+56 9 2222 2222'},
+               {'cargo': 'Secretario(a)', 'nombre': 'Cata Mora', 'rut': '15.555.555-6', 'telefono': '(51) 233 4455'}],
 }
 
 
@@ -670,30 +670,69 @@ class Organizaciones(BaseApi):
 
     def test_directiva_obligatoria_con_rut_valido_y_distinto(self):
         self.entrar_admin()
-        def con(cargo, **persona):
-            return {**DIRECTIVA_OK, cargo: {**DIRECTIVA_OK[cargo], **persona}}
+        def con(quien, **persona):
+            if quien == 'presidente':
+                return {**DIRECTIVA_OK, quien: {**DIRECTIVA_OK[quien], **persona}}
+            cargos = [dict(c) for c in DIRECTIVA_OK['cargos']]
+            cargos[quien].update(persona)
+            return {**DIRECTIVA_OK, 'cargos': cargos}
         casos = [
             ({'directiva': {}}, ('campo_vacio', 'directiva.presidente.nombre')),
-            ({'directiva': con('tesorero', rut='')}, ('campo_vacio', 'directiva.tesorero.rut')),
-            ({'directiva': con('secretario', rut='12.345.678-9')}, ('rut_invalido', 'directiva.secretario.rut')),
-            ({'directiva': con('secretario', rut=DIRECTIVA_OK['presidente']['rut'])},
-             ('rut_repetido', 'directiva.secretario.rut')),
+            ({'directiva': con('presidente', rut='')}, ('campo_vacio', 'directiva.presidente.rut')),
+            ({'directiva': con(1, rut='12.345.678-9')}, ('rut_invalido', 'directiva.cargos.1.rut')),
+            ({'directiva': con(1, rut=DIRECTIVA_OK['presidente']['rut'])},
+             ('rut_repetido', 'directiva.cargos.1.rut')),
             ({'directiva': con('presidente', nombre='123')}, ('nombre_invalido', 'directiva.presidente.nombre')),
-            ({'directiva': con('tesorero', telefono='')}, ('campo_vacio', 'directiva.tesorero.telefono')),
-            ({'directiva': con('secretario', telefono='123')}, ('telefono_invalido', 'directiva.secretario.telefono')),
+            ({'directiva': con('presidente', telefono='')}, ('campo_vacio', 'directiva.presidente.telefono')),
+            ({'directiva': con(0, cargo=' ')}, ('campo_vacio', 'directiva.cargos.0.cargo')),
+            ({'directiva': con(0, nombre='')}, ('campo_vacio', 'directiva.cargos.0.nombre')),
+            ({'directiva': con(0, cargo='x' * 61)}, ('texto_largo', 'directiva.cargos.0.cargo')),
+            ({'directiva': {**DIRECTIVA_OK, 'cargos': 'x'}}, ('cargos_invalidos', 'directiva.cargos')),
+            ({'directiva': {**DIRECTIVA_OK, 'cargos': ['x']}}, ('campo_vacio', 'directiva.cargos.0.cargo')),
+            ({'directiva': {**DIRECTIVA_OK, 'cargos': [{'cargo': 'Director(a)', 'nombre': 'Eva Díaz'}] * 5}},
+             ('cargos_invalidos', 'directiva.cargos')),
+            ({'directiva': con(1, telefono='123')}, ('telefono_invalido', 'directiva.cargos.1.telefono')),
         ]
         for cambio, esperado in casos:
             r = self.json(self.api('post', 'organizaciones/', self.datos(**cambio)))
             self.assertEqual((r['error'], r['campo']), esperado, cambio)
+        cuatro = {**DIRECTIVA_OK, 'cargos': [{'cargo': 'Director(a)', 'nombre': 'Eva Díaz'}] * 4}
+        self.assertEqual(self.api('post', 'organizaciones/', self.datos(directiva=cuatro)).status_code, 201)
         # RUT sin puntos se guarda con formato
         r = self.json(self.api('post', 'organizaciones/', self.datos(directiva=con('presidente', rut='123456785'))))
         self.assertEqual(r['directiva']['presidente']['rut'], '12.345.678-5')
+
+    def test_cargos_adicionales_opcionales_y_de_nombre_libre(self):
+        self.entrar_admin()
+        solo = {'presidente': DIRECTIVA_OK['presidente']}
+        org = self.json(self.api('post', 'organizaciones/', self.datos(directiva=solo)))
+        self.assertEqual(org['directiva']['cargos'], [])
+        # Un cargo cualquiera, sin RUT ni teléfono, y dos personas sin RUT no cuentan como repetidas
+        cargos = [{'cargo': 'Directora de deportes', 'nombre': 'Cata Mora'},
+                  {'cargo': 'Tesorero(a)', 'nombre': 'Beto Lara', 'rut': '', 'telefono': ''}]
+        ruta = f"organizaciones/{org['id']}/"
+        datos = self.datos(codigo=org['codigo'], directiva={**solo, 'cargos': cargos})
+        r = self.json(self.api('put', ruta, datos))
+        self.assertEqual(r['directiva']['cargos'][0],
+                         {'cargo': 'Directora de deportes', 'nombre': 'Cata Mora', 'rut': '', 'telefono': ''})
+        self.assertEqual([c['cargo'] for c in r['directiva']['cargos']], ['Directora de deportes', 'Tesorero(a)'])
+        # Al editar, los que se quitan desaparecen
+        datos['directiva'] = {**solo, 'cargos': cargos[1:]}
+        self.assertEqual(len(self.json(self.api('put', ruta, datos))['directiva']['cargos']), 1)
+        fila = next(o for o in self.json(self.api('get', 'organizaciones/')) if o['id'] == org['id'])
+        self.assertEqual([c['nombre'] for c in fila['directiva']['cargos']], ['Beto Lara'])
+
+    def test_buscar_por_rut_de_un_cargo_adicional(self):
+        self.entrar('juan.perez')
+        r = self.json(self.api('get', 'organizaciones/por-rut/?rut=11.345.678-7'))
+        self.assertEqual([(o['codigo'], o['cargo'], o['personaNombre']) for o in r['organizaciones']],
+                         [('ORG-001', 'Tesorero(a)', 'Pedro Contreras')])
 
     def test_misma_persona_en_dos_organizaciones(self):
         self.entrar_admin()
         # Rosa Álvarez ya preside ORG-001 y ORG-003 (datos demo): se permite en otra más
         rosa = {'nombre': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono': '+56 9 6001 4001'}
-        r = self.api('post', 'organizaciones/', self.datos(directiva={**DIRECTIVA_OK, 'tesorero': rosa}))
+        r = self.api('post', 'organizaciones/', self.datos(directiva={**DIRECTIVA_OK, 'cargos': [{'cargo': 'Tesorera', **rosa}]}))
         self.assertEqual(r.status_code, 201)
 
     def test_buscar_organizaciones_por_rut(self):

@@ -13,7 +13,7 @@ from django.db import transaction
 
 from dashboard.cargos import ROLES_CARGO
 from dashboard.models import (
-    Atencion, Ausencia, Delegacion, Felicitacion, ItemMeta,
+    Atencion, Ausencia, Delegacion, Dirigente, Felicitacion, ItemMeta,
     OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion,
 )
 
@@ -190,12 +190,13 @@ class Command(BaseCommand):
                     'delegacion': dels[deleg], 'responsable': resp, 'fecha': fecha, 'creado_por': admin_user})
             for codigo, nombre, tipo, sub, deleg, sector, tel, verif, directiva in ORGANIZACIONES_DEMO:
                 (pn, pr, pt), (tn, tr, tt), (sn, sr, st) = directiva
-                OrganizacionComunitaria.objects.get_or_create(codigo=codigo, defaults={
+                org, nueva = OrganizacionComunitaria.objects.get_or_create(codigo=codigo, defaults={
                     'nombre': nombre, 'tipo': tipo, 'subcategoria': sub, 'delegacion': dels[deleg],
                     'sector': sector, 'telefono': tel, 'verificacion': verif,
-                    'presidente_nombre': pn, 'presidente_rut': pr, 'presidente_telefono': pt,
-                    'tesorero_nombre': tn, 'tesorero_rut': tr, 'tesorero_telefono': tt,
-                    'secretario_nombre': sn, 'secretario_rut': sr, 'secretario_telefono': st})
+                    'presidente_nombre': pn, 'presidente_rut': pr, 'presidente_telefono': pt})
+                if nueva:
+                    Dirigente.objects.create(organizacion=org, cargo='Tesorero(a)', nombre=tn, rut=tr, telefono=tt)
+                    Dirigente.objects.create(organizacion=org, cargo='Secretario(a)', nombre=sn, rut=sr, telefono=st)
             maria = User.objects.get(username='maria.rojas')
             Ausencia.objects.get_or_create(
                 funcionario=juan, desde=date(2026, 10, 19), defaults={

@@ -33,7 +33,7 @@ from login.utils import enviar_correo_seguro, generar_password_temporal, validar
 from . import matriz as M
 from . import permisos as P
 from .models import (
-    Atencion, Ausencia, Delegacion, Evidencia, Felicitacion, ItemMeta, Reclamo,
+    Atencion, Ausencia, Delegacion, Dirigente, Evidencia, Felicitacion, ItemMeta, Reclamo,
     OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre, Validacion,
 )
 
@@ -441,52 +441,82 @@ class UsuariosRecurso(Recurso):
         perfil.user.delete()  # elimina también el Perfil (CASCADE)
 
 
+def leer_persona(persona, campo, ruts, obligatorio):
+    """Nombre, RUT y teléfono de un integrante de la directiva. El nombre siempre es obligatorio;
+    el RUT y el teléfono, solo si se indica. `ruts` acumula los ya usados, para no repetirlos."""
+    persona = persona if isinstance(persona, dict) else {}
+
+    def texto(clave):
+        valor = persona.get(clave)
+        return valor.strip() if isinstance(valor, str) else ''
+
+    nombre, rut, telefono = texto('nombre'), texto('rut'), texto('telefono')
+    if not nombre:
+        raise ErrorApi('campo_vacio', f'{campo}.nombre')
+    if len(nombre) > 150:
+        raise ErrorApi('texto_largo', f'{campo}.nombre', '150')
+    if not re.search(r'[^\W\d_]', nombre):
+        raise ErrorApi('nombre_invalido', f'{campo}.nombre')
+    if rut:
+        rut = validar_rut(rut, f'{campo}.rut')
+        if rut in ruts:
+            raise ErrorApi('rut_repetido', f'{campo}.rut')
+        ruts.add(rut)
+    elif obligatorio:
+        raise ErrorApi('campo_vacio', f'{campo}.rut')
+    if telefono:
+        if not telefono_valido(telefono):
+            raise ErrorApi('telefono_invalido', f'{campo}.telefono')
+    elif obligatorio:
+        raise ErrorApi('campo_vacio', f'{campo}.telefono')
+    return {'nombre': nombre, 'rut': rut, 'telefono': telefono}
+
+
 def leer_directiva(datos):
-    """Presidente, tesorero y secretario: nombre, RUT y teléfono obligatorios, y tres RUT distintos.
-    El campo del error se informa como 'directiva.<cargo>.<nombre|rut|telefono>'."""
+    """Devuelve (presidente, cargos). El presidente es obligatorio y completo; los demás cargos son
+    opcionales, con nombre de cargo libre, y su RUT y teléfono pueden ir vacíos.
+    El error se informa como 'directiva.presidente.<campo>' o 'directiva.cargos.<posición>.<campo>'."""
     directiva = datos.get('directiva')
     if not isinstance(directiva, dict):
         directiva = {}
-    valores, ruts = {}, {}
-    for cargo, _ in OrganizacionComunitaria.CARGOS:
-        persona = directiva.get(cargo) if isinstance(directiva.get(cargo), dict) else {}
-        nombre = persona.get('nombre')
-        nombre = nombre.strip() if isinstance(nombre, str) else ''
-        if not nombre:
-            raise ErrorApi('campo_vacio', f'directiva.{cargo}.nombre')
-        if len(nombre) > 150:
-            raise ErrorApi('texto_largo', f'directiva.{cargo}.nombre', '150')
-        if not re.search(r'[^\W\d_]', nombre):
-            raise ErrorApi('nombre_invalido', f'directiva.{cargo}.nombre')
-        rut_txt = persona.get('rut') if isinstance(persona.get('rut'), str) else ''
-        if not rut_txt.strip():
-            raise ErrorApi('campo_vacio', f'directiva.{cargo}.rut')
-        rut = validar_rut(rut_txt, f'directiva.{cargo}.rut')
-        if rut in ruts.values():
-            raise ErrorApi('rut_repetido', f'directiva.{cargo}.rut')
-        ruts[cargo] = rut
-        telefono = persona.get('telefono') if isinstance(persona.get('telefono'), str) else ''
-        telefono = telefono.strip()
-        if not telefono:
-            raise ErrorApi('campo_vacio', f'directiva.{cargo}.telefono')
-        if not telefono_valido(telefono):
-            raise ErrorApi('telefono_invalido', f'directiva.{cargo}.telefono')
-        valores[f'{cargo}_nombre'] = nombre
-        valores[f'{cargo}_rut'] = rut
-        valores[f'{cargo}_telefono'] = telefono
-    return valores
+    ruts = set()
+    presidente = leer_persona(directiva.get('presidente'), 'directiva.presidente', ruts, obligatorio=True)
+    lista = directiva.get('cargos') or []
+    if not isinstance(lista, list) or len(lista) > Dirigente.MAXIMO:
+        raise ErrorApi('cargos_invalidos', 'directiva.cargos', str(Dirigente.MAXIMO))
+    cargos = []
+    for i, persona in enumerate(lista):
+        campo = f'directiva.cargos.{i}'
+        cargo = persona.get('cargo') if isinstance(persona, dict) else ''
+        cargo = cargo.strip() if isinstance(cargo, str) else ''
+        if not cargo:
+            raise ErrorApi('campo_vacio', f'{campo}.cargo')
+        if len(cargo) > 60:
+            raise ErrorApi('texto_largo', f'{campo}.cargo', '60')
+        if not re.search(r'[^\W\d_]', cargo):
+            raise ErrorApi('nombre_invalido', f'{campo}.cargo')
+        cargos.append({'cargo': cargo, **leer_persona(persona, campo, ruts, obligatorio=False)})
+    return presidente, cargos
+
+
+def directiva_de(o):
+    """La directiva como la entregan la web y la API REST."""
+    return {'presidente': {'nombre': o.presidente_nombre, 'rut': o.presidente_rut, 'telefono': o.presidente_telefono},
+            'cargos': [{'cargo': d.cargo, 'nombre': d.nombre, 'rut': d.rut, 'telefono': d.telefono}
+                       for d in o.dirigentes.all()]}
 
 
 def organizaciones_por_rut(rut):
     """Organizaciones activas donde esa persona es parte de la directiva, con su cargo."""
-    filtro = Q(presidente_rut=rut) | Q(tesorero_rut=rut) | Q(secretario_rut=rut)
     resultado = []
-    for o in OrganizacionComunitaria.objects.filter(filtro, activo=True).select_related('delegacion'):
-        for cargo, etiqueta in OrganizacionComunitaria.CARGOS:
-            if getattr(o, f'{cargo}_rut') == rut:
-                resultado.append({'id': o.pk, 'codigo': o.codigo, 'nombre': o.nombre, 'cargo': etiqueta,
-                                  'personaNombre': getattr(o, f'{cargo}_nombre'),
-                                  'personaTelefono': getattr(o, f'{cargo}_telefono'),
+    orgs = (OrganizacionComunitaria.objects.filter(Q(presidente_rut=rut) | Q(dirigentes__rut=rut), activo=True)
+            .distinct().select_related('delegacion').prefetch_related('dirigentes'))
+    for o in orgs:
+        directiva = directiva_de(o)
+        for persona in [{'cargo': 'Presidente(a)', **directiva['presidente']}, *directiva['cargos']]:
+            if persona['rut'] == rut:
+                resultado.append({'id': o.pk, 'codigo': o.codigo, 'nombre': o.nombre, 'cargo': persona['cargo'],
+                                  'personaNombre': persona['nombre'], 'personaTelefono': persona['telefono'],
                                   'delegacionId': o.delegacion_id, 'delegacionNombre': o.delegacion.nombre,
                                   'verificacion': o.verificacion})
     return resultado
@@ -499,14 +529,12 @@ class OrganizacionesRecurso(ConCodigo):
     prefijo = 'ORG'
 
     def consulta(self):
-        return OrganizacionComunitaria.objects.select_related('delegacion')
+        return OrganizacionComunitaria.objects.select_related('delegacion').prefetch_related('dirigentes')
 
     def serializar(self, o):
         return {'id': o.pk, 'codigo': o.codigo, 'nombre': o.nombre, 'tipo': o.tipo,
                 'subcategoria': o.subcategoria, 'delegacionId': o.delegacion_id, 'sector': o.sector,
-                'directiva': {cargo: {'nombre': getattr(o, f'{cargo}_nombre'), 'rut': getattr(o, f'{cargo}_rut'),
-                                      'telefono': getattr(o, f'{cargo}_telefono')}
-                              for cargo, _ in OrganizacionComunitaria.CARGOS},
+                'directiva': directiva_de(o),
                 'telefono': o.telefono, 'verificacion': o.verificacion, 'estado': estado_txt(o.activo)}
 
     def validar(self, datos, instancia, request):
@@ -537,10 +565,11 @@ class OrganizacionesRecurso(ConCodigo):
         if verificacion not in dict(OrganizacionComunitaria.VERIFICACIONES):
             raise ErrorApi('referencia_invalida', 'verificacion')
 
-        directiva = leer_directiva(datos)
+        presidente, cargos = leer_directiva(datos)
 
         return {
-            **directiva,
+            **{f'presidente_{k}': v for k, v in presidente.items()},
+            'cargos': cargos,
             'codigo': self.codigo_validado(datos, instancia),
             'nombre': leer_texto(datos, 'nombre', 150),
             'tipo': tipo,
@@ -556,9 +585,26 @@ class OrganizacionesRecurso(ConCodigo):
         if not P.delegaciones_de(request.user).filter(pk=obj.delegacion_id).exists():
             raise ErrorApi('prohibido', status=403)
 
+    def guardar_cargos(self, obj, cargos):
+        """Reemplaza los cargos adicionales por los recibidos."""
+        Dirigente.objects.filter(organizacion=obj).delete()
+        Dirigente.objects.bulk_create([Dirigente(organizacion=obj, **c) for c in cargos])
+        getattr(obj, '_prefetched_objects_cache', {}).pop('dirigentes', None)  # que no responda los anteriores
+
+    @transaction.atomic
+    def crear(self, valores, request):
+        cargos = valores.pop('cargos')
+        obj = super().crear(valores, request)
+        self.guardar_cargos(obj, cargos)
+        return obj
+
+    @transaction.atomic
     def actualizar(self, obj, valores, request):
         self.puede_eliminar(obj, request)  # solo organizaciones de sus delegaciones
-        return super().actualizar(obj, valores, request)
+        cargos = valores.pop('cargos')
+        obj = super().actualizar(obj, valores, request)
+        self.guardar_cargos(obj, cargos)
+        return obj
 
 
 class TrimestresRecurso(Recurso):

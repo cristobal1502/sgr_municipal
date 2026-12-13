@@ -136,28 +136,33 @@ class PersonaDirectivaBasicaSerializer(PersonaDirectivaSerializer):
     telefono = serializers.CharField(max_length=30, write_only=True)
 
 
+class CargoSerializer(serializers.Serializer):
+    cargo = serializers.CharField(max_length=60, help_text='Texto libre: Tesorero(a), Secretario(a), Director(a)...')
+    nombre = serializers.CharField(max_length=150)
+    rut = serializers.CharField(max_length=12, required=False, allow_blank=True, help_text='Opcional.')
+    telefono = serializers.CharField(max_length=30, required=False, allow_blank=True, help_text='Opcional.')
+
+
+class CargoBasicoSerializer(CargoSerializer):
+    rut = serializers.CharField(max_length=12, required=False, allow_blank=True, write_only=True)
+    telefono = serializers.CharField(max_length=30, required=False, allow_blank=True, write_only=True)
+
+
 class _DirectivaDesdeModelo:
-    """La directiva está guardada en 9 columnas (presidente_nombre, presidente_rut, ...):
-    aquí se arma el objeto {presidente: {...}, tesorero: {...}, secretario: {...}}."""
+    """Arma {presidente: {...}, cargos: [{...}]} a partir de la organización."""
 
     def to_representation(self, org):
-        return {cargo: self.fields[cargo].to_representation({
-            'nombre': getattr(org, f'{cargo}_nombre'),
-            'rut': getattr(org, f'{cargo}_rut'),
-            'telefono': getattr(org, f'{cargo}_telefono'),
-        }) for cargo, _ in OrganizacionComunitaria.CARGOS}
+        return super().to_representation(reglas.directiva_de(org))
 
 
 class DirectivaSerializer(_DirectivaDesdeModelo, serializers.Serializer):
     presidente = PersonaDirectivaSerializer()
-    tesorero = PersonaDirectivaSerializer()
-    secretario = PersonaDirectivaSerializer()
+    cargos = CargoSerializer(many=True, required=False)
 
 
 class DirectivaBasicaSerializer(_DirectivaDesdeModelo, serializers.Serializer):
     presidente = PersonaDirectivaBasicaSerializer()
-    tesorero = PersonaDirectivaBasicaSerializer()
-    secretario = PersonaDirectivaBasicaSerializer()
+    cargos = CargoBasicoSerializer(many=True, required=False)
 
 
 class OrganizacionSerializer(RecursoSerializer):
@@ -175,7 +180,7 @@ class OrganizacionSerializer(RecursoSerializer):
                                             help_text='Debe ser una de las delegaciones del usuario.')
     delegacionNombre = serializers.CharField(source='delegacion.nombre', read_only=True)
     sector = serializers.CharField(max_length=120)
-    directiva = DirectivaSerializer(source='*', help_text='Presidente, tesorero y secretario (tres RUT distintos).')
+    directiva = DirectivaSerializer(source='*', help_text='Presidente(a) obligatorio y, si existen, otros cargos.')
     telefono = serializers.CharField(required=False, allow_blank=True, max_length=30,
                                      help_text='Teléfono de contacto de la organización (opcional).')
     verificacion = serializers.ChoiceField(choices=[v for v, _ in OrganizacionComunitaria.VERIFICACIONES],

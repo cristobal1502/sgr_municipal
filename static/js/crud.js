@@ -21,7 +21,7 @@ const OPC_SUBCATEGORIAS = [
   'Comité de Vecinos, Allegados o Seguridad'
 ];
 const OPC_VERIFICACION = ['Pendiente de revisión', 'Verificado'];
-const CARGOS_DIRECTIVA = [['presidente', 'Presidente(a)'], ['tesorero', 'Tesorero(a)'], ['secretario', 'Secretario(a)']];
+const MAX_CARGOS = 4;  // cargos adicionales de la directiva (igual que Dirigente.MAXIMO en el servidor)
 
 // 'api' es el nombre de la entidad en la API; 'refApi' apunta a la entidad referenciada.
 const ENTIDADES = {
@@ -204,7 +204,7 @@ function mostrarAlerta(caso, ctx = {}){
 
     case 'rut_repetido':
       return Swal.fire({ icon: 'error', title: 'RUT repetido en la directiva',
-        text: 'Presidente, tesorero y secretario deben ser personas distintas: sus RUT no se pueden repetir.', confirmButtonColor: BTN });
+        text: 'Cada integrante de la directiva debe ser una persona distinta: los RUT no se pueden repetir.', confirmButtonColor: BTN });
 
     case 'rut_invalido':
       return Swal.fire({ icon: 'error', title: 'RUT inválido',
@@ -300,15 +300,21 @@ function mostrarAlerta(caso, ctx = {}){
 }
 
 /** Traduce un error de la API al popup que corresponde. */
-// Los errores de la directiva llegan como 'directiva.<cargo>.<nombre|rut>'.
+// Los errores de la directiva llegan como 'directiva.presidente.<campo>' o 'directiva.cargos.<posición>.<campo>'.
+const NOMBRE_DATO = { cargo: 'Cargo', rut: 'RUT', nombre: 'Nombre', telefono: 'Teléfono' };
+const filasDirectiva = () => [...crudForm.querySelectorAll('.directiva-fila')];
+const datoDirectiva = (fila, dato) => fila.querySelector(`[data-dato="${dato}"]`);
+
+/** Cómo se llama la fila en los avisos: el cargo escrito o, si falta, su posición. */
+function nombreFila(fila){
+  if(fila.dataset.presidente) return 'Presidente(a)';
+  return datoDirectiva(fila, 'cargo').value.trim() || `cargo adicional ${filasDirectiva().indexOf(fila)}`;
+}
+
 function etiquetaCampo(clave){
-  const m = /^directiva\.(\w+)\.(nombre|rut|telefono)$/.exec(clave || '');
-  if(m){
-    const cargo = (CARGOS_DIRECTIVA.find(([k]) => k === m[1]) || [])[1] || m[1];
-    const que = { rut: 'RUT', nombre: 'Nombre', telefono: 'Teléfono' }[m[2]];
-    return { label: `${que} ${cargo}`, id: `f_dir_${m[1]}_${m[2]}` };
-  }
-  return null;
+  const m = /^directiva\.(?:presidente|cargos\.(\d+))\.(cargo|nombre|rut|telefono)$/.exec(clave || '');
+  const fila = m && filasDirectiva()[m[1] === undefined ? 0 : Number(m[1]) + 1];
+  return fila ? { label: `${NOMBRE_DATO[m[2]]} · ${nombreFila(fila)}`, id: datoDirectiva(fila, m[2]).id } : null;
 }
 
 function manejarError(err){
@@ -377,7 +383,9 @@ function celdaHtml(campo, fila){
   }
   if(campo.tipo === 'directiva'){
     const p = (fila.directiva || {}).presidente || {};
-    return p.nombre ? `${esc(p.nombre)}<span class="due-note">Presidente(a) · ${esc(p.rut || 'sin RUT')}${p.telefono ? ` · ${esc(p.telefono)}` : ''}</span>` : '—';
+    const cargos = (fila.directiva || {}).cargos || [];  // se ven completos al pasar el mouse
+    const otros = cargos.length ? `<span class="due-note" title="${esc(cargos.map((c) => `${c.cargo}: ${c.nombre}`).join('\n'))}">+ ${cargos.length} cargo${cargos.length === 1 ? '' : 's'} más</span>` : '';
+    return (p.nombre ? `${esc(p.nombre)}<span class="due-note">Presidente(a) · ${esc(p.rut || 'sin RUT')}${p.telefono ? ` · ${esc(p.telefono)}` : ''}</span>` : '—') + otros;
   }
   if(campo.tipo === 'verificacion'){
     return `<span class="badge ${val === 'Verificado' ? 'aprobada' : 'pendiente'}"><span class="dot"></span>${esc(val)}</span>`;
@@ -393,7 +401,7 @@ function celdaHtml(campo, fila){
 }
 
 function textoFila(fila){
-  const extra = fila.directiva ? Object.values(fila.directiva).map((p) => `${p.nombre} ${p.rut} ${p.telefono || ''}`).join(' ') : '';
+  const extra = fila.directiva ? [fila.directiva.presidente, ...fila.directiva.cargos].map((p) => `${p.cargo || ''} ${p.nombre} ${p.rut} ${p.telefono}`).join(' ') : '';
   return extra + ' ' + CFG.columnas.map((k) => {
     const v = valorLegible(campoDe(k), fila);
     return Array.isArray(v) ? v.join(' ') : v;
@@ -464,6 +472,50 @@ function attrsValidacion(c){
   return `${regla ? ` data-validar="${regla}"` : ''}${c.requerido && !c.auto ? ' data-requerido' : ''}`;
 }
 
+/* Una fila de la directiva. El presidente(a) es fijo y completo; en los cargos adicionales el nombre
+   del cargo se escribe libremente y el RUT y el teléfono son opcionales. */
+let numeroFila = 0;
+function filaDirectivaHtml(p, presidente){
+  const n = presidente ? 'presidente' : `cargo${++numeroFila}`;
+  const etiqueta = presidente ? 'Presidente(a)' : 'cargo adicional';
+  const campo = (dato, tipo, maximo, regla, obligatorio, ejemplo) =>
+    `<div class="field"><input type="${tipo}" id="f_dir_${n}_${dato}" data-dato="${dato}" aria-label="${NOMBRE_DATO[dato]} ${etiqueta}"
+      maxlength="${maximo}" placeholder="${ejemplo}" value="${esc(p[dato] || '')}" data-validar="${regla}"${obligatorio ? ' data-requerido' : ''} autocomplete="off"></div>`;
+  return `<div class="directiva-fila"${presidente ? ' data-presidente="1"' : ''}>
+    ${presidente ? '<span class="directiva-cargo">Presidente(a) <span class="required">*</span></span>'
+      : campo('cargo', 'text', 60, 'nombre', true, 'Ej.: Tesorero(a)')}
+    ${campo('nombre', 'text', 150, 'nombre', true, presidente ? '' : 'Nombre completo')}
+    ${campo('rut', 'text', 12, 'rut', presidente, presidente ? '12.345.678-5' : 'Opcional')}
+    ${campo('telefono', 'tel', 30, 'telefono', presidente, presidente ? '+56 9 1234 5678' : 'Opcional')}
+    ${presidente ? '<span class="directiva-quitar-vacio"></span>'
+      : '<button type="button" class="directiva-quitar" aria-label="Quitar este cargo" title="Quitar este cargo">×</button>'}
+  </div>`;
+}
+
+function actualizarBotonCargo(){
+  const btn = document.getElementById('agregarCargoBtn');
+  if(!btn) return;
+  btn.disabled = filasDirectiva().length > MAX_CARGOS;  // la primera fila es el presidente(a)
+  btn.textContent = btn.disabled ? `Máximo ${MAX_CARGOS} cargos adicionales` : '+ Agregar cargo';
+}
+
+crudForm.addEventListener('click', (e) => {
+  if(e.target.closest('#agregarCargoBtn')){
+    crudForm.querySelector('.directiva-grid').insertAdjacentHTML('beforeend', filaDirectivaHtml({}, false));
+    datoDirectiva(filasDirectiva().pop(), 'cargo').focus();
+    actualizarBotonCargo();
+  }
+  const quitar = e.target.closest('.directiva-quitar');
+  if(quitar){
+    quitar.closest('.directiva-fila').remove();
+    actualizarBotonCargo();
+    document.getElementById('agregarCargoBtn').focus();
+    // Si el RUT repetido era el de la fila quitada, se borra el aviso de la otra.
+    crudForm.querySelectorAll('.directiva-fila [data-dato="rut"].field-invalid').forEach((el) => SGRValidar.validarCampo(el, true));
+    revisarRutsRepetidos();
+  }
+});
+
 function campoHtml(c, valor, esNuevo){
   const id = `f_${c.key}`;
   const va = attrsValidacion(c);
@@ -507,16 +559,11 @@ function campoHtml(c, valor, esNuevo){
     case 'directiva': {
       const d = valor || {};
       control = `<div class="directiva-grid" id="${id}">
-        <span class="directiva-head">Cargo</span><span class="directiva-head">Nombre *</span><span class="directiva-head">RUT *</span><span class="directiva-head">Teléfono *</span>
-        ${CARGOS_DIRECTIVA.map(([cargo, etiqueta]) => `
-          <span class="directiva-cargo">${etiqueta}</span>
-          <div class="field"><input type="text" id="f_dir_${cargo}_nombre" aria-label="Nombre ${etiqueta}" maxlength="150"
-            value="${esc((d[cargo] || {}).nombre || '')}" data-validar="nombre" data-requerido autocomplete="off"></div>
-          <div class="field"><input type="text" id="f_dir_${cargo}_rut" aria-label="RUT ${etiqueta}" maxlength="12"
-            placeholder="12.345.678-5" value="${esc((d[cargo] || {}).rut || '')}" data-validar="rut" data-requerido autocomplete="off"></div>
-          <div class="field"><input type="tel" id="f_dir_${cargo}_telefono" aria-label="Teléfono ${etiqueta}" maxlength="30"
-            placeholder="+56 9 1234 5678" value="${esc((d[cargo] || {}).telefono || '')}" data-validar="telefono" data-requerido autocomplete="off"></div>`).join('')}
-      </div>`;
+        <span class="directiva-head">Cargo</span><span class="directiva-head">Nombre</span><span class="directiva-head">RUT</span><span class="directiva-head">Teléfono</span><span class="directiva-head"></span>
+        ${filaDirectivaHtml(d.presidente || {}, true)}
+        ${(d.cargos || []).map((p) => filaDirectivaHtml(p, false)).join('')}
+      </div>
+      <button type="button" class="btn-secondary btn-agregar-cargo" id="agregarCargoBtn">+ Agregar cargo</button>`;
       break;
     }
     case 'numero':
@@ -532,7 +579,7 @@ function campoHtml(c, valor, esNuevo){
   const ancho = ['textarea', 'multiref', 'multiopcion', 'directiva'].includes(c.tipo) ? ' ancho-completo' : '';
   if(c.tipo === 'directiva'){
     return `<fieldset class="field directiva${ancho}"><legend>${esc(c.label)}${req}
-      <span class="field-hint" style="display:inline;margin-left:6px;">Nombre, RUT y teléfono de cada cargo; los tres RUT deben ser distintos</span></legend>${control}</fieldset>`;
+      <span class="field-hint" style="display:inline;margin-left:6px;">Solo el presidente(a) es obligatorio. Agrega hasta ${MAX_CARGOS} cargos más si existen</span></legend>${control}</fieldset>`;
   }
   return `<div class="field${ancho}"><label for="${id}">${esc(c.label)}${req}</label>${control}</div>`;
 }
@@ -546,6 +593,7 @@ function abrirModal(id){
   modalOverlay.querySelector('.modal').classList.toggle('modal-xl', CFG.columnasModal === 3);
   crudForm.innerHTML = CAMPOS_FORM.map((c) => campoHtml(c, fila ? fila[c.key] : undefined, !fila)).join('');
   actualizarDependientes();
+  actualizarBotonCargo();
 
   modalOverlay.classList.add('open');
   const primero = crudForm.querySelector('input[type="text"]:not(:disabled), input[type="email"], textarea, select');
@@ -564,19 +612,18 @@ function actualizarDependientes(){
     if(label) label.innerHTML = esc(c.label) + (activo ? ' <span class="required">*</span>' : '');
   });
 }
-/* Directiva: avisa al instante si un RUT se repite entre presidente, tesorero y secretario.
+/* Directiva: avisa al instante si un RUT se repite entre sus integrantes.
    Corre después de la validación general (validacion.js), por eso el setTimeout. */
 function revisarRutsRepetidos(){
-  const campos = CARGOS_DIRECTIVA.map(([cargo, etiqueta]) => [document.getElementById(`f_dir_${cargo}_rut`), etiqueta]);
-  if(!campos[0][0]) return;
-  campos.forEach(([el, etiqueta], i) => {
+  const campos = filasDirectiva().map((fila) => [datoDirectiva(fila, 'rut'), fila]);
+  campos.forEach(([el], i) => {
     const valor = SGRValidar.limpiarRut(el.value);
     const otro = campos.find(([o], j) => j < i && valor && SGRValidar.limpiarRut(o.value) === valor);
     const msg = document.getElementById(`${el.id}-msg`);
     if(otro && SGRValidar.esRutValido(el.value)){
       el.classList.remove('field-valid');
       el.classList.add('field-invalid');
-      if(msg){ msg.textContent = `Repetido: es el RUT del ${otro[1].toLowerCase()}`; msg.className = 'field-msg error'; }
+      if(msg){ msg.textContent = `Repetido: es el RUT de ${nombreFila(otro[1])}`; msg.className = 'field-msg error'; }
     }
   });
 }
@@ -607,13 +654,15 @@ function leerFormulario(){
       case 'multiopcion':
         datos[c.key] = [...crudForm.querySelectorAll(`input[name="${c.key}"]:checked`)].map((i) => i.value);
         break;
-      case 'directiva':
-        datos[c.key] = Object.fromEntries(CARGOS_DIRECTIVA.map(([cargo]) => [cargo, {
-          nombre: document.getElementById(`f_dir_${cargo}_nombre`).value.trim(),
-          rut: document.getElementById(`f_dir_${cargo}_rut`).value.trim(),
-          telefono: document.getElementById(`f_dir_${cargo}_telefono`).value.trim()
-        }]));
+      case 'directiva': {
+        const leer = (fila, datosFila) => Object.fromEntries(datosFila.map((d) => [d, datoDirectiva(fila, d).value.trim()]));
+        const [presidente, ...cargos] = filasDirectiva();
+        datos[c.key] = {
+          presidente: leer(presidente, ['nombre', 'rut', 'telefono']),
+          cargos: cargos.map((fila) => leer(fila, ['cargo', 'nombre', 'rut', 'telefono']))
+        };
         break;
+      }
       case 'ref': {
         const v = document.getElementById(`f_${c.key}`).value;
         datos[c.key] = v ? Number(v) : null;
@@ -633,7 +682,7 @@ function validar(datos){
     const v = datos[c.key];
     if(c.tipo === 'directiva'){
       // RUT repetidos dentro de la misma directiva
-      const ruts = CARGOS_DIRECTIVA.map(([cargo]) => SGRValidar.limpiarRut(v[cargo].rut)).filter(Boolean);
+      const ruts = [v.presidente, ...v.cargos].map((p) => SGRValidar.limpiarRut(p.rut)).filter(Boolean);
       if(new Set(ruts).size !== ruts.length) return { caso: 'rut_repetido', campo: c };
       continue;
     }
@@ -654,8 +703,8 @@ saveBtn.addEventListener('click', async () => {
   if(guardando) return;
   const campoMalo = SGRValidar.validarTodo(crudForm);
   if(campoMalo){
-    const dirMatch = /^f_dir_([a-z]+)_(nombre|rut|telefono)$/.exec(campoMalo.id);
-    const campo = (dirMatch && etiquetaCampo(`directiva.${dirMatch[1]}.${dirMatch[2]}`))
+    const filaDir = campoMalo.closest('.directiva-fila');
+    const campo = (filaDir && { label: `${NOMBRE_DATO[campoMalo.dataset.dato]} · ${nombreFila(filaDir)}` })
       || campoDe(campoMalo.id.replace(/^f_/, '')) || { label: '' };
     Swal.fire({ icon: 'error', title: `Revisa «${campo.label}»`,
       text: (document.getElementById(`${campoMalo.id}-msg`) || {}).textContent || 'El dato no es válido.', confirmButtonColor: BTN })
@@ -731,7 +780,7 @@ if(CFG.filtros && filtroExtra){
 nuevoBtn.addEventListener('click', () => abrirModal(null));
 closeModalBtn.addEventListener('click', cerrarModal);
 cancelModalBtn.addEventListener('click', cerrarModal);
-modalOverlay.addEventListener('click', (e) => { if(e.target === modalOverlay) cerrarModal(); });
+// A propósito no se cierra al hacer clic afuera: al seleccionar texto con el mouse se perdía lo escrito.
 document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && modalOverlay.classList.contains('open')) cerrarModal(); });
 
 /* ---------- Init ---------- */
