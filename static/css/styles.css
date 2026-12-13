@@ -1715,3 +1715,18 @@ button.summary-cell.activo{background:var(--red-soft); box-shadow:inset 0 -3px 0
 .evi-decidir{display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:10px;}
 .evi-decidir button:disabled{opacity:.5; cursor:not-allowed;}
 [aria-busy="true"] .evi-modal{opacity:.55; pointer-events:none;}
+.evi-plazo{margin:0 0 10px;}
+.evi-modal textarea + .evi-label{margin-top:12px;}
+.evi-respuesta{margin:8px 0 0 12px; padding-left:12px; border-left:2px solid var(--border-strong);}
+.evi-historial .evi-anterior{color:var(--ink-faint);}
+
+/* ---------- Ingreso de atención: pestañas e historial ---------- */
+button.admin-tab{background:none; border-width:0 0 2px; font-family:inherit; cursor:pointer;}
+[role="tabpanel"][hidden]{display:none;}
+.filtros-rapidos{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;}
+.filtro-btn{border:1px solid var(--border-strong); border-radius:20px; background:var(--surface); color:var(--ink-soft); font:600 12.5px inherit; font-family:inherit; padding:6px 12px; cursor:pointer;}
+.filtro-btn span{font-family:var(--font-mono); font-weight:500; margin-left:4px; color:var(--ink-faint);}
+.filtro-btn:hover{background:var(--stripe);}
+.filtro-btn[aria-pressed="true"]{background:var(--red-soft); border-color:var(--red-primary); color:var(--red-dark);}
+.filtro-btn[aria-pressed="true"] span{color:inherit;}
+.historial-mias{margin-bottom:12px;}

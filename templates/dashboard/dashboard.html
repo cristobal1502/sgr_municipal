@@ -125,8 +125,11 @@
     {% if n_por_validar %}
     <p class="aviso-trimestre">Hay {{ n_por_validar }} actividad{{ n_por_validar|pluralize:"es" }} con evidencia por validar. <a href="{% url 'validacion' %}">Revisar</a></p>
     {% endif %}
-    {% if n_por_completar %}
-    <p class="aviso-trimestre">Tienes {{ n_por_completar }} actividad{{ n_por_completar|pluralize:"es" }} realizada{{ n_por_completar|pluralize }} sin sumar su punto: falta adjuntar o corregir la evidencia. <a href="{% url 'ingreso_atencion' %}">Completar</a></p>
+    {% if n_por_corregir %}
+    <p class="aviso-trimestre">Tienes {{ n_por_corregir }} actividad{{ n_por_corregir|pluralize:"es" }} por corregir o apelar dentro de plazo. <a href="{% url 'ingreso_atencion' %}?ver=historial&amp;filtro=por_corregir&amp;mias=1">Revisar</a></p>
+    {% endif %}
+    {% if n_sin_evidencia %}
+    <p class="aviso-trimestre">Tienes {{ n_sin_evidencia }} actividad{{ n_sin_evidencia|pluralize:"es" }} realizada{{ n_sin_evidencia|pluralize }} sin evidencia: no suma{{ n_sin_evidencia|pluralize:"n" }} su punto todavía. <a href="{% url 'ingreso_atencion' %}?ver=historial&amp;filtro=sin_evidencia&amp;mias=1">Adjuntar</a></p>
     {% endif %}
 
     {# ---------- KPI del trimestre: mismas reglas que la Matriz SGR (indicadores.py) ---------- #}

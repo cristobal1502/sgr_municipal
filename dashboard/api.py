@@ -34,7 +34,7 @@ from . import matriz as M
 from . import permisos as P
 from .models import (
     Atencion, Ausencia, Delegacion, Evidencia, Felicitacion, ItemMeta, Reclamo,
-    OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
+    OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre, Validacion,
 )
 
 CORREO_RE = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
@@ -750,7 +750,14 @@ def reiniciar_password(request, pk):
 
 
 # ------------------------------------------------------------------ atenciones
-def serializar_atencion(a):
+def es_a_cargo(user, a):
+    """Quien realizó la actividad o quien la registró: le corresponde adjuntar, corregir y apelar."""
+    return user.pk in (a.responsable_id, a.creado_por_id) and puede_mover_tubo(user)
+
+
+def serializar_atencion(a, user):
+    """'user' es quien la está viendo: de eso depende 'aCargo' (qué le ofrece la pantalla)."""
+    plazo = plazo_respuesta(a)
     return {
         'id': a.pk, 'codigo': a.codigo, 'solicitante': a.solicitante, 'rut': a.rut, 'telefono': a.telefono,
         'clasificacion': a.clasificacion,
@@ -758,6 +765,10 @@ def serializar_atencion(a):
         'estado': a.estado, 'ejecutadaEl': a.ejecutada_el.isoformat() if a.ejecutada_el else None,
         'puntaje': a.puntaje, 'topeAlcanzado': a.tope_alcanzado,
         'validacion': a.validacion, 'evidencias': len(a.evidencias.all()),
+        'aCargo': es_a_cargo(user, a),
+        'plazoRespuesta': plazo.isoformat() if plazo else None,
+        'plazoVencido': plazo is not None and plazo < timezone.localdate(),
+        'reenviada': a.validacion == Atencion.POR_VALIDAR and len(a.validaciones.all()) > 0,
         'tipoId': a.tipo_id, 'tipoNombre': a.tipo.nombre,
         'subId': a.subatencion_id, 'subNombre': a.subatencion.nombre,
         'descripcion': a.descripcion,
@@ -781,7 +792,7 @@ def esta_vencida(a, hoy=None):
 
 def atenciones_visibles(user):
     qs = Atencion.objects.select_related('tipo', 'subatencion', 'delegacion', 'responsable', 'item', 'organizacion')
-    qs = qs.prefetch_related('evidencias')
+    qs = qs.prefetch_related('evidencias', 'validaciones')
     alcance = P.alcance_de(user)
     if alcance == P.ALCANCE_TODAS:
         return qs
@@ -843,6 +854,24 @@ def limite_ingreso(fecha):
     """Último día en que se puede ingresar una actividad de esa fecha: el lunes siguiente
     a su semana. Desde el martes la semana anterior queda cerrada."""
     return fecha - timedelta(days=fecha.weekday()) + timedelta(days=7)
+
+
+def limite_respuesta(decision):
+    """Último día para corregir o apelar una decisión del verificador (días hábiles, de lunes a viernes)."""
+    dia = timezone.localtime(decision.fecha).date()
+    faltan = Validacion.DIAS_RESPUESTA
+    while faltan:
+        dia += timedelta(days=1)
+        faltan -= dia.weekday() < 5
+    return dia
+
+
+def plazo_respuesta(a):
+    """Límite para reenviar una actividad en corrección o rechazada. None si no corresponde."""
+    if a.validacion not in (Atencion.CORRECCION, Atencion.RECHAZADA):
+        return None
+    ultima = max(a.validaciones.all(), key=lambda v: v.pk, default=None)
+    return limite_respuesta(ultima) if ultima else None
 
 
 def exigir_trimestre(dia, campo='fecha'):
@@ -998,12 +1027,12 @@ def _validar_atencion(datos, user, excluir=None):
 @require_http_methods(['GET', 'POST'])
 def atenciones(request):
     if request.method == 'GET':
-        return JsonResponse([serializar_atencion(a) for a in atenciones_visibles(request.user)], safe=False)
+        return JsonResponse([serializar_atencion(a, request.user) for a in atenciones_visibles(request.user)], safe=False)
 
     exigir(request, P.PERM_REGISTRAR)
     valores = _validar_atencion(leer_json(request), request.user)
     atencion, alerta = crear_atencion(valores, request.user)
-    return JsonResponse({**serializar_atencion(atencion), 'alerta': alerta}, status=201)
+    return JsonResponse({**serializar_atencion(atencion, request.user), 'alerta': alerta}, status=201)
 
 
 def crear_atencion(valores, user):
@@ -1064,7 +1093,7 @@ def ejecutar_atencion(request, pk):
         raise ErrorApi('ya_ejecutada', status=409)
     dia = _fecha_ejecucion(leer_json(request).get('fecha'), atencion)
     alerta = marcar_ejecutada(pk, dia)
-    return JsonResponse({**serializar_atencion(atenciones_visibles(request.user).get(pk=pk)), 'alerta': alerta})
+    return JsonResponse({**serializar_atencion(atenciones_visibles(request.user).get(pk=pk), request.user), 'alerta': alerta})
 
 
 # ---------------------------------------------------------- tubo de trabajo
@@ -1113,7 +1142,7 @@ def tubo(request):
     responsables = (User.objects.filter(pk__in=atenciones_visibles(user).values('responsable'))
                     .order_by('first_name', 'last_name', 'username'))
     return JsonResponse({
-        'actividades': [serializar_atencion(a) for a in todas],
+        'actividades': [serializar_atencion(a, user) for a in todas],
         'conteo': {**conteo, 'Total': sum(conteo[e] for e, _ in Atencion.ETAPAS)},
         'etapas': [e for e, _ in Atencion.ETAPAS],
         'responsables': [{'id': u.pk, 'nombre': P.nombre_visible(u)} for u in responsables],
@@ -1146,7 +1175,7 @@ def mover_etapa(request, pk):
         alerta = marcar_ejecutada(pk, dia)
     elif etapa != atencion.etapa:
         Atencion.objects.filter(pk=pk).update(etapa=etapa)
-    return JsonResponse({**serializar_atencion(atenciones_visibles(request.user).get(pk=pk)), 'alerta': alerta})
+    return JsonResponse({**serializar_atencion(atenciones_visibles(request.user).get(pk=pk), request.user), 'alerta': alerta})
 
 
 # ---------------------------------------------------------- búsqueda avanzada
@@ -1264,7 +1293,7 @@ def busqueda(request):
     inicio = (pagina - 1) * por_pagina
     return JsonResponse({
         'total': total, 'pagina': pagina, 'paginas': paginas, 'porPagina': por_pagina,
-        'resultados': [serializar_atencion(a) for a in qs[inicio:inicio + por_pagina]],
+        'resultados': [serializar_atencion(a, request.user) for a in qs[inicio:inicio + por_pagina]],
     })
 
 

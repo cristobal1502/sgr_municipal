@@ -31,7 +31,9 @@ const hoy = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD en hora 
 let opcionesApi = { tipos: [], subatenciones: [], items: [], delegaciones: [], responsables: [], organizaciones: [],
   fechaMinima: '', maxPorDia: 7, plazoDias: 7 };
 const telefonoValido = (t) => /^[0-9+()\s-]+$/.test(t) && t.replace(/\D/g, '').length >= 8 && t.replace(/\D/g, '').length <= 15;
-let atenciones = [];
+let atenciones = [];  // la página del historial que se está viendo
+const historial = { filtro: 'todas', pagina: 1, turno: 0 };
+const soloMias = document.getElementById('soloMias');  // solo para quien ve atenciones de otras personas
 
 /* ---------- Selects que dependen del catálogo de Administración ---------- */
 function opciones(lista, placeholder){
@@ -353,7 +355,7 @@ function renderTabla(){
     </tr>`).join('');
 
   emptyState.style.display = atenciones.length ? 'none' : 'block';
-  contador.textContent = `${atenciones.length} registro${atenciones.length === 1 ? '' : 's'}`;
+  emptyState.textContent = historial.filtro === 'todas' ? 'Aún no hay atenciones registradas.' : 'No hay atenciones en este estado.';
 }
 
 /* ---------- Carga desde la API ---------- */
@@ -383,13 +385,55 @@ tablaBody.addEventListener('click', async (e) => {
 });
 
 async function cargarAtenciones(){
+  const p = new URLSearchParams({ filtro: historial.filtro, pagina: historial.pagina });
+  if(soloMias && soloMias.checked) p.set('mias', '1');
+  const turno = ++historial.turno;
   try {
-    atenciones = await SGR.get('atenciones/');
+    const r = await SGR.get('atenciones/historial/?' + p);
+    if(turno !== historial.turno) return;  // llegó una respuesta vieja
+    atenciones = r.resultados;
+    historial.pagina = r.pagina;
     renderTabla();
+    document.querySelectorAll('#filtros [data-filtro]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.filtro === historial.filtro));
+      b.querySelector('span').textContent = r.conteo[b.dataset.filtro];
+    });
+    contador.textContent = r.total ? `${r.total} atenci${r.total === 1 ? 'ón' : 'ones'} · página ${r.pagina} de ${r.paginas}` : '';
+    document.getElementById('paginas').innerHTML = r.paginas > 1 ? `
+      <button type="button" class="page-btn" data-page="${r.pagina - 1}" ${r.pagina === 1 ? 'disabled' : ''}>&lt; Anterior</button>
+      <button type="button" class="page-btn" data-page="${r.pagina + 1}" ${r.pagina === r.paginas ? 'disabled' : ''}>Siguiente &gt;</button>` : '';
   } catch(err) {
     if(!SGR.alertaComun(err)) mostrarAlerta('error');
   }
 }
+
+/* ---------- Pestañas y filtros del historial ---------- */
+function ver(pestana){
+  if(!form) return;  // sin permiso para registrar solo existe el historial
+  document.getElementById('panelNueva').hidden = pestana !== 'nueva';
+  document.getElementById('panelHistorial').hidden = pestana !== 'historial';
+  document.querySelectorAll('[data-ver]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ver === pestana);
+    b.setAttribute('aria-selected', String(b.dataset.ver === pestana));
+  });
+}
+
+function filtrarHistorial(filtro, pagina = 1){
+  historial.filtro = filtro;
+  historial.pagina = pagina;
+  return cargarAtenciones();
+}
+
+document.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => ver(b.dataset.ver)));
+document.getElementById('filtros').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-filtro]');
+  if(b) filtrarHistorial(b.dataset.filtro);
+});
+document.getElementById('paginas').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-page]');
+  if(b && !b.disabled) filtrarHistorial(historial.filtro, Number(b.dataset.page));
+});
+if(soloMias) soloMias.addEventListener('change', () => filtrarHistorial(historial.filtro));
 
 async function recargarOpciones(){
   if(!form) return;
@@ -491,7 +535,10 @@ if(form){
         fechaCompromiso: (pendiente && fPlazo.value) || null
       });
       limpiar();
-      await cargarAtenciones();
+      if(soloMias) soloMias.checked = false;
+      ver('historial');
+      window.scrollTo({ top: 0 });
+      await filtrarHistorial('todas');
       if(registro.alerta) mostrarAlerta('tope', { alerta: registro.alerta, codigo: registro.codigo });
       else if(registro.validacion) mostrarAlerta('pedir_evidencia', { codigo: registro.codigo, id: registro.id, nueva: true });
       else mostrarAlerta('guardado', { codigo: registro.codigo, otraGestion: registro.clasificacion === 'Otra gestión',
@@ -508,6 +555,12 @@ if(form){
 }
 
 document.addEventListener('sgr:validacion', cargarAtenciones);
+
+// El panel enlaza directo al historial: ?ver=historial&filtro=por_corregir&mias=1
+const inicio = new URLSearchParams(location.search);
+if(inicio.get('ver') === 'historial') ver('historial');
+if(document.querySelector(`#filtros [data-filtro="${CSS.escape(inicio.get('filtro') || '')}"]`)) historial.filtro = inicio.get('filtro');
+if(soloMias && inicio.get('mias') === '1') soloMias.checked = true;
 
 /* ---------- Init ---------- */
 recargarOpciones();

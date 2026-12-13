@@ -1,5 +1,5 @@
 from .permisos import (
-    ALCANCE_TODAS, PERM_CATALOGOS, PERM_REGISTRAR, PERM_TRIMESTRES, PERM_USUARIOS, PERM_VALIDAR,
+    ALCANCE_PROPIO, ALCANCE_TODAS, PERM_CATALOGOS, PERM_REGISTRAR, PERM_TRIMESTRES, PERM_USUARIOS, PERM_VALIDAR,
     alcance_de, delegacion_activa, delegaciones_de, iniciales, nombre_visible, perfil_de, tiene_permiso,
 )
 
@@ -45,6 +45,7 @@ def sgr(request):
         'sgr_puede_trimestres': puede_trimestres,
         'sgr_puede_admin': puede_usuarios or puede_catalogos or puede_trimestres,
         'sgr_admin_inicial': 'delegaciones' if puede_catalogos else 'usuarios' if puede_usuarios else 'trimestres',
+        'sgr_ve_de_otros': alcance_de(user) != ALCANCE_PROPIO,
         'sgr_puede_validar': tiene_permiso(user, PERM_VALIDAR),
         'sgr_puede_registrar': tiene_permiso(user, PERM_REGISTRAR),
     }

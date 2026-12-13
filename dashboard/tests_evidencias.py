@@ -2,8 +2,9 @@
 import importlib
 import shutil
 import tempfile
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from unittest import mock
 
 from django.apps import apps
 from django.contrib.auth.models import User
@@ -15,6 +16,7 @@ from rest_framework.test import APIClient
 
 from . import evidencias as EV
 from . import matriz as M
+from .api import limite_respuesta
 from .models import Atencion, Delegacion, Evidencia, ItemMeta, Perfil, Rol, Validacion
 from .tests import Atenciones, BaseApi
 
@@ -51,6 +53,9 @@ class BaseEvidencias(BaseApi):
 
     def validar(self, pk, resultado, observacion=''):
         return self.api('post', f'atenciones/{pk}/validacion/', {'resultado': resultado, 'observacion': observacion})
+
+    def reenviar(self, pk, respuesta='Ya lo corregí.', **extra):
+        return self.api('post', f'atenciones/{pk}/reenviar/', {'respuesta': respuesta, **extra})
 
     def estado(self, pk):
         a = Atencion.objects.get(pk=pk)
@@ -99,7 +104,13 @@ class CicloDeValidacion(BaseEvidencias):
             d = self.json(self.api('get', f'atenciones/{pk}/validacion/'))
             self.assertEqual((d['historial'][0]['observacion'], d['puedeSubir']), ('La foto está borrosa.', True))
             self.subir(pk, PDF, 'acta.pdf')
+            self.assertEqual(self.estado(pk), (decision, 0))  # adjuntar no basta: hay que reenviarla
+            self.assertCaso(self.reenviar(pk, ' '), 400, 'campo_vacio')
+            r = self.reenviar(pk, 'Cambié la foto y adjunté el acta.')
+            self.assertEqual(r.status_code, 200, r.content)
+            self.assertEqual(self.json(r)['historial'][0]['respuesta'], 'Cambié la foto y adjunté el acta.')
             self.assertEqual(self.estado(pk), ('Por validar', 0))
+            self.assertCaso(self.reenviar(pk, 'Otra vez.'), 409, 'nada_que_corregir')
             self.entrar('laura.mena')
             self.validar(pk, 'Aprobada')
             self.assertEqual(self.estado(pk), ('Aprobada', 1))
@@ -187,7 +198,7 @@ class QuienPuede(BaseEvidencias):
         con, sin = self.crear()['id'], self.crear()['id']
         codigo = self.json(self.subir(con))['evidencias'][0]['codigo']
         self.subir(con, PNG, 'otra.png')  # dos archivos: la actividad aparece una sola vez
-        self.assertIn('Tienes 1 actividad ', self.client.get(reverse('dashboard')).content.decode())
+        self.assertIn('Tienes 1 actividad realizada sin evidencia', self.client.get(reverse('dashboard')).content.decode())
         self.entrar('laura.mena')
         r = self.json(self.api('get', 'validacion/'))
         self.assertEqual([a['id'] for a in r['actividades']], [con])
@@ -199,6 +210,117 @@ class QuienPuede(BaseEvidencias):
         for ruta in ('validacion/', 'busqueda/'):
             r = self.json(self.api('get', f'{ruta}?q={codigo.lower()}'))
             self.assertEqual([a['id'] for a in r.get('actividades', r.get('resultados'))], [con], ruta)
+
+
+class PlazoYApelacion(BaseEvidencias):
+    def setUp(self):
+        self.entrar('juan.perez')
+        self.pk = self.crear()['id']
+        self.subir(self.pk)
+        self.entrar('laura.mena')
+        self.validar(self.pk, 'Rechazada', 'No corresponde al ítem.')
+        self.entrar('juan.perez')
+
+    def decidida_el(self, dia, hora=12):
+        momento = timezone.make_aware(datetime.combine(dia, time(hora)))
+        Validacion.objects.filter(atencion=self.pk).update(fecha=momento)
+
+    def limite(self, dia, hora=12):
+        return limite_respuesta(Validacion(fecha=timezone.make_aware(datetime.combine(dia, time(hora)))))
+
+    def test_cinco_dias_habiles(self):
+        self.assertEqual(self.limite(date(2026, 12, 7)), date(2026, 12, 14))   # lunes → lunes
+        self.assertEqual(self.limite(date(2026, 12, 11)), date(2026, 12, 18))  # viernes → viernes
+        self.assertEqual(self.limite(date(2026, 12, 12)), date(2026, 12, 18))  # sábado → viernes
+        self.assertEqual(self.limite(date(2026, 12, 7), 23), date(2026, 12, 14))  # cuenta el día local, no el UTC
+
+    def test_dentro_y_fuera_de_plazo(self):
+        hoy = timezone.localdate()
+        # para cada día de las dos semanas anteriores, la lista y la regla tienen que decir lo mismo
+        for atras in range(15):
+            self.decidida_el(hoy - timedelta(days=atras), 0 if atras else 12)
+            vigente = self.limite(hoy - timedelta(days=atras)) >= hoy
+            c = self.json(self.api('get', 'atenciones/historial/'))['conteo']
+            self.assertEqual((c['por_corregir'], c['plazo_vencido']), (int(vigente), int(not vigente)), atras)
+            d = self.json(self.api('get', f'atenciones/{self.pk}/validacion/'))
+            self.assertEqual((d['puedeReenviar'], d['puedeSubir'], d['atencion']['plazoVencido']),
+                             (vigente, vigente, not vigente), atras)
+        self.assertCaso(self.reenviar(self.pk), 409, 'plazo_vencido')
+        self.assertCaso(self.subir(self.pk), 409, 'plazo_vencido')
+        self.assertEqual(self.estado(self.pk), ('Rechazada', 0))
+        self.assertNotIn('por corregir o apelar', self.client.get(reverse('dashboard')).content.decode())
+
+    def test_apelar_sin_archivos_nuevos_y_corregir_la_descripcion(self):
+        self.assertIn('Tienes 1 actividad por corregir', self.client.get(reverse('dashboard')).content.decode())
+        antes = Atencion.objects.get(pk=self.pk).descripcion
+        self.assertCaso(self.reenviar(self.pk, descripcion='corta'), 400, 'texto_corto')
+        self.assertCaso(self.reenviar(self.pk, 'x' * 501), 400, 'texto_largo')
+        r = self.reenviar(self.pk, 'Sí corresponde: fue atención social.', descripcion='Entrega de ayuda social en domicilio.')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.json(r)['historial'][0]['descripcionAnterior'], antes)
+        self.assertEqual(Atencion.objects.get(pk=self.pk).descripcion, 'Entrega de ayuda social en domicilio.')
+        self.entrar('laura.mena')
+        self.assertTrue(self.json(self.api('get', 'validacion/'))['actividades'][0]['reenviada'])
+        self.assertEqual(self.validar(self.pk, 'Aprobada').status_code, 200)
+        self.assertEqual(self.estado(self.pk), ('Aprobada', 1))
+
+    def test_solo_la_reenvia_quien_la_hizo_o_la_registro(self):
+        def a_cargo():  # decide si la pantalla ofrece «Corregir o apelar»
+            for ruta, clave in (('atenciones/historial/', 'resultados'), ('tubo/', 'actividades'), ('busqueda/', 'resultados')):
+                fila = next(a for a in self.json(self.api('get', ruta))[clave] if a['id'] == self.pk)
+                yield fila['aCargo']
+        self.assertEqual(list(a_cargo()), [True] * 3)
+        self.entrar_admin()
+        self.assertEqual(list(a_cargo()), [False] * 3)
+        self.assertCaso(self.reenviar(self.pk), 403, 'prohibido')
+        self.entrar('laura.mena')
+        self.assertEqual(list(a_cargo()), [False] * 3)
+        self.assertCaso(self.reenviar(self.pk), 403, 'prohibido')
+        self.entrar('diego.vera')
+        self.assertCaso(self.reenviar(self.pk), 404, 'no_encontrado')
+
+    def test_rechazada_sin_evidencia_exige_adjuntarla(self):
+        Evidencia.objects.filter(atencion=self.pk).delete()
+        self.assertCaso(self.reenviar(self.pk), 409, 'sin_evidencia')
+        self.subir(self.pk)
+        self.assertEqual(self.reenviar(self.pk).status_code, 200)
+
+
+class Historial(BaseEvidencias):
+    def test_filtros_paginas_y_alcance(self):
+        self.entrar('juan.perez')
+        for _ in range(3):
+            self.crear(estado='Preparación')
+        con, sin = self.crear()['id'], self.crear()['id']
+        self.subir(con)
+        self.subir(con)  # dos archivos no duplican la fila
+        r = self.json(self.api('get', 'atenciones/historial/'))
+        self.assertEqual(r['conteo'], {'todas': 6, 'pendientes': 3, 'sin_evidencia': 1, 'por_corregir': 0,
+                                       'por_validar': 1, 'aprobadas': 1, 'plazo_vencido': 0})
+        for filtro, pk in (('por_validar', con), ('sin_evidencia', sin)):
+            r = self.json(self.api('get', f'atenciones/historial/?filtro={filtro}'))
+            self.assertEqual([a['id'] for a in r['resultados']], [pk])
+        with mock.patch.object(EV, 'HISTORIAL_POR_PAGINA', 4):
+            r = self.json(self.api('get', 'atenciones/historial/?pagina=2'))
+            self.assertEqual((len(r['resultados']), r['pagina'], r['paginas']), (2, 2, 2))
+            for rara in ('99', 'x', '-1'):
+                self.assertEqual(self.api('get', f'atenciones/historial/?pagina={rara}').status_code, 200)
+        self.assertCaso(self.api('get', 'atenciones/historial/?filtro=otro'), 400, 'referencia_invalida')
+        self.entrar('laura.mena')  # ve las de su delegación; con mias=1, ninguna
+        self.assertEqual(self.json(self.api('get', 'atenciones/historial/'))['total'], 6)
+        self.assertEqual(self.json(self.api('get', 'atenciones/historial/?mias=1'))['total'], 0)
+
+    def test_pestanas_segun_permiso(self):
+        self.entrar('juan.perez')
+        html = self.client.get(reverse('ingreso_atencion')).content.decode()
+        self.assertIn('id="panelNueva"', html)
+        self.assertNotIn('id="soloMias"', html)  # solo ve lo suyo: el filtro sobra
+        u = User.objects.create_user('consulta', 'c@x.cl', 'Consulta123!')
+        Perfil.objects.create(user=u, rol=Rol.objects.get(nombre='Usuario de consulta'))
+        self.entrar('consulta', 'Consulta123!')
+        html = self.client.get(reverse('ingreso_atencion')).content.decode()
+        self.assertNotIn('id="panelNueva"', html)
+        self.assertIn('id="panelHistorial"', html)
 
 
 class Archivos(BaseEvidencias):
@@ -242,11 +364,9 @@ class Archivos(BaseEvidencias):
         self.validar(self.pk, 'Corrección solicitada', 'Falta el acta.')
         self.entrar('juan.perez')
         self.assertCaso(self.api('delete', f"evidencias/{segunda['id']}/"), 409, 'evidencia_revisada')
-        # quitar la corrección recién enviada devuelve la actividad a «Corrección solicitada»
+        # la que adjunta para corregir sí la puede quitar
         tercera = self.json(self.subir(self.pk))['evidencias'][1]
-        self.assertEqual(self.estado(self.pk)[0], 'Por validar')
-        self.api('delete', f"evidencias/{tercera['id']}/")
-        self.assertEqual(self.estado(self.pk)[0], 'Corrección solicitada')
+        self.assertEqual(self.api('delete', f"evidencias/{tercera['id']}/").status_code, 200)
 
     def test_aprobada_no_recibe_mas_archivos(self):
         self.subir(self.pk)
@@ -284,7 +404,13 @@ class ApiRest(BaseEvidencias):
         # ya revisada: no se borra, pero se puede corregir y vuelve a la bandeja
         self.assertEqual((juan.delete(url).status_code, juan.delete(url).json()['error']), (409, 'ya_validada'))
         r = juan.put(url, self.datos(descripcion='Descripción ya corregida.'), format='json')
-        self.assertEqual((r.status_code, r.json()['validacion']), (200, 'Por validar'))
+        self.assertEqual((r.status_code, r.json()['validacion']), (200, 'Corrección solicitada'))
+        self.assertTrue(r.json()['plazoRespuesta'])
+        self.assertEqual(laura.post(url + 'reenviar/', {'respuesta': 'x'}, format='json').status_code, 403)
+        # corregir no permite sacarla de la validación
+        self.assertEqual(juan.put(url, self.datos(solicitanteEsDelegado=True), format='json').status_code, 409)
+        r = juan.post(url + 'reenviar/', {'respuesta': 'Corregí la descripción.'}, format='json')
+        self.assertEqual((r.status_code, r.json()['validacion'], r.json()['plazoRespuesta']), (200, 'Por validar', None))
         r = laura.post(url + 'validar/', {'resultado': 'Aprobada'}, format='json')
         self.assertEqual((r.json()['validacion'], r.json()['puntaje']), ('Aprobada', 1))
         # aprobada: no se modifica ni se borra

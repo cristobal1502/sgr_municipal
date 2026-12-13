@@ -29,7 +29,7 @@
         <td>${SGR.formatearFecha(a.ejecutadaEl)}</td>
         <td>${esc(a.responsableNombre)}<span class="due-note">${esc(a.delegacionNombre)}</span></td>
         <td>${esc(a.itemNombre)}<span class="due-note">${esc(a.tipoNombre)} · ${esc(a.subNombre)}</span></td>
-        <td>${esc(a.descripcion)}</td>
+        <td>${esc(a.descripcion)}${a.reenviada ? '<br><span class="badge val-correccion"><span class="dot"></span>Reenviada</span>' : ''}</td>
         <td><button type="button" class="btn-table" data-evidencias="${a.id}">${estado === 'Por validar' ? 'Revisar' : 'Ver'}</button></td>
       </tr>`).join('');
     $('emptyState').style.display = r.actividades.length ? 'none' : 'block';

@@ -27,8 +27,11 @@ const SGREvidencias = (() => {
 
   function boton(a){
     if(!a.validacion) return '';
-    const falta = a.validacion !== 'Aprobada' && (!a.evidencias || a.validacion !== 'Por validar');
-    return `<button type="button" class="btn-table" data-evidencias="${a.id}">${falta ? 'Ver y adjuntar' : `Evidencia (${a.evidencias})`}</button>`;
+    // la acción se ofrece solo a quien le corresponde; el resto abre la ventana para consultar
+    const corregir = a.aCargo && a.plazoRespuesta && !a.plazoVencido;
+    const texto = corregir ? 'Corregir o apelar' : a.aCargo && a.validacion === 'Por validar' && !a.evidencias ? 'Adjuntar' : `Evidencia (${a.evidencias})`;
+    const plazo = a.plazoRespuesta ? `<span class="due-note${a.plazoVencido ? ' vencido' : ''}">${a.plazoVencido ? 'Plazo vencido el' : a.aCargo ? 'Hasta el' : 'Puede apelar hasta el'} ${SGR.formatearFecha(a.plazoRespuesta)}</span>` : '';
+    return `<button type="button" class="btn-table" data-evidencias="${a.id}">${texto}</button>${plazo}`;
   }
 
   /* ---------- Contenido de la ventana ---------- */
@@ -46,18 +49,34 @@ const SGREvidencias = (() => {
 
   function bloqueSubir(d){
     if(!d.puedeSubir) return '';
-    const vuelve = d.atencion.validacion !== 'Por validar' ? ' Al adjuntar, vuelve a quedar por validar.' : '';
     const aviso = d.esVerificador ? ' Si la subes tú, tendrá que validarla otra persona.' : '';
     return `<div class="evi-subir">
       <input type="file" id="eviArchivo" class="evi-input" accept="image/jpeg,image/png,application/pdf">
       <label class="btn-secondary" for="eviArchivo">Adjuntar foto o PDF</label>
-      <span class="due-note">JPG, PNG o PDF, hasta ${d.maxMb} MB.${vuelve}${aviso}</span></div>`;
+      <span class="due-note">JPG, PNG o PDF, hasta ${d.maxMb} MB.${aviso}</span></div>`;
   }
 
   function bloqueHistorial(d){
     if(!d.historial.length) return '';
     return `<h3>Historial</h3><ul class="evi-historial">${d.historial.map((v) => `
-      <li><b>${esc(v.resultado)}</b> <span class="due-note">${esc(v.verificador)}, ${esc(v.fecha)}</span>${v.observacion ? `<p>${esc(v.observacion)}</p>` : ''}</li>`).join('')}</ul>`;
+      <li><b>${esc(v.resultado)}</b> <span class="due-note">${esc(v.verificador)}, ${esc(v.fecha)}</span>${v.observacion ? `<p>${esc(v.observacion)}</p>` : ''}${v.respuesta ? `
+        <div class="evi-respuesta"><b>Reenviada</b> <span class="due-note">${esc(v.respondidaPor)}, ${esc(v.respondidaEl)}</span><p>${esc(v.respuesta)}</p>${
+          v.descripcionAnterior ? `<p class="evi-anterior">Cambió la descripción. Antes decía: ${esc(v.descripcionAnterior)}</p>` : ''}</div>` : ''}</li>`).join('')}</ul>`;
+  }
+
+  function bloqueReenviar(d){
+    const a = d.atencion;
+    if(!a.plazoRespuesta) return '';
+    if(a.plazoVencido) return `<p class="evi-aviso">El plazo para corregir o apelar venció el ${SGR.formatearFecha(a.plazoRespuesta)}: la decisión quedó firme.</p>`;
+    if(!d.puedeReenviar) return '';
+    const apela = a.validacion === 'Rechazada';
+    return `<h3>${apela ? 'Corregir o apelar' : 'Corregir y reenviar'}</h3>
+      <p class="evi-aviso evi-plazo">Tienes hasta el ${SGR.formatearFecha(a.plazoRespuesta)}. Adjunta arriba lo que falte, explica el cambio y reenvíala.</p>
+      <label for="eviDesc" class="evi-label">Descripción de la actividad <span class="opcional">cámbiala solo si hace falta</span></label>
+      <textarea id="eviDesc">${esc(a.descripcion)}</textarea>
+      <label for="eviResp" class="evi-label">${apela ? '¿Qué corregiste, o por qué no estás de acuerdo?' : '¿Qué corregiste?'} <span class="required">*</span></label>
+      <textarea id="eviResp" maxlength="500"></textarea>
+      <div class="evi-decidir"><button type="button" class="btn-primary" data-reenviar>Reenviar a revisión</button></div>`;
   }
 
   function bloqueDecision(d){
@@ -82,20 +101,24 @@ const SGREvidencias = (() => {
       <h3>Evidencias</h3>
       ${d.evidencias.length ? `<ul class="evi-lista">${d.evidencias.map(tarjetaArchivo).join('')}</ul>`
         : `<p class="due-note">${a.validacion === 'Aprobada' ? 'Sin archivos.' : 'Todavía no hay archivos. Sin evidencia la actividad no se puede aprobar ni suma su punto.'}</p>`}
-      ${bloqueSubir(d)}${bloqueHistorial(d)}${bloqueDecision(d)}
+      ${bloqueSubir(d)}${bloqueHistorial(d)}${bloqueReenviar(d)}${bloqueDecision(d)}
       <p class="evi-error" role="alert"></p>
     </div>`;
   }
 
   /* ---------- Errores propios de esta ventana ---------- */
-  function textoError(err, maxMb){
+  function textoError(err, d){
+    const { maxMb } = d;
     if(err.status === 413) return `El archivo supera el tamaño que acepta el servidor.`;
     switch(err.error){
       case 'archivo_formato': return 'Ese archivo no sirve como evidencia: usa una foto JPG o PNG, o un PDF.';
       case 'archivo_grande': return `El archivo supera los ${maxMb} MB.`;
       case 'archivo_maximo': return `Esta actividad ya tiene el máximo de ${err.detalle} archivos.`;
-      case 'campo_vacio': return err.campo === 'observacion' ? 'Escribe la observación: el funcionario necesita saber qué corregir.' : 'Elige un archivo que no esté vacío.';
-      case 'sin_evidencia': return 'No se puede aprobar sin evidencia.';
+      case 'plazo_vencido': return `El plazo para corregir o apelar venció el ${SGR.formatearFecha(err.detalle)}.`;
+      case 'nada_que_corregir': return 'Esta actividad ya no está esperando una corrección. Cierra la ventana y vuelve a abrirla.';
+      case 'texto_corto': return 'La descripción debe tener al menos 10 caracteres.';
+      case 'campo_vacio': return err.campo === 'respuesta' ? 'Explica qué corregiste o por qué apelas: es lo que leerá quien la revise.' : err.campo === 'observacion' ? 'Escribe la observación: el funcionario necesita saber qué corregir.' : 'Elige un archivo que no esté vacío.';
+      case 'sin_evidencia': return d.puedeReenviar ? 'Adjunta al menos una evidencia antes de reenviarla.' : 'No se puede aprobar sin evidencia.';
       case 'validacion_propia': return PROPIA;
       case 'ya_validada': return 'Otra persona ya tomó una decisión sobre esta actividad. Cierra la ventana y vuelve a abrirla.';
       case 'evidencia_revisada': return 'Un verificador ya revisó esta evidencia: no se puede quitar.';
@@ -117,7 +140,7 @@ const SGREvidencias = (() => {
         const zona = popup.querySelector('.swal2-html-container');
         const avisar = (texto) => { zona.querySelector('.evi-error').textContent = texto; };
 
-        async function hacer(accion){
+        async function hacer(accion, conservar = false){
           if(ocupado) return;
           ocupado = true;
           zona.setAttribute('aria-busy', 'true');
@@ -125,10 +148,13 @@ const SGREvidencias = (() => {
           try {
             d = await accion();
             cambio = true;
+            // lo que se estaba escribiendo no se pierde al adjuntar o quitar un archivo
+            const escrito = ['eviDesc', 'eviResp', 'eviObs'].map((i) => [i, (zona.querySelector(`#${i}`) || {}).value]);
             zona.innerHTML = contenido(d);
+            if(conservar) escrito.forEach(([i, v]) => { const c = zona.querySelector(`#${i}`); if(c && v !== undefined) c.value = v; });
             if(d.alerta) avisar(`Aprobada, pero no suma: «${d.alerta.item}» ya está en ${d.alerta.cumplimiento}% del ${d.alerta.trimestre} (tope de 120%).`);
           } catch(err) {
-            const texto = textoError(err, d.maxMb);
+            const texto = textoError(err, d);
             if(texto) avisar(texto); else SGR.alertaComun(err);
           } finally {
             ocupado = false;
@@ -143,12 +169,14 @@ const SGREvidencias = (() => {
           if(archivo.size > d.maxMb * 1048576){ avisar(`El archivo supera los ${d.maxMb} MB.`); return; }
           const datos = new FormData();
           datos.append('archivo', archivo);
-          hacer(() => SGR.post(`atenciones/${id}/evidencias/`, datos));
+          hacer(() => SGR.post(`atenciones/${id}/evidencias/`, datos), true);
         });
         zona.addEventListener('click', (e) => {
           const quitar = e.target.closest('[data-quitar]');
           const decidir = e.target.closest('[data-decidir]');
-          if(quitar) hacer(() => SGR.quitar(`evidencias/${quitar.dataset.quitar}/`));
+          if(quitar) hacer(() => SGR.quitar(`evidencias/${quitar.dataset.quitar}/`), true);
+          if(e.target.closest('[data-reenviar]')) hacer(() => SGR.post(`atenciones/${id}/reenviar/`,
+            { respuesta: zona.querySelector('#eviResp').value.trim(), descripcion: zona.querySelector('#eviDesc').value.trim() }));
           if(decidir) hacer(() => SGR.post(`atenciones/${id}/validacion/`,
             { resultado: decidir.dataset.decidir, observacion: zona.querySelector('#eviObs').value.trim() }));
         });

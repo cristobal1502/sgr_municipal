@@ -223,7 +223,9 @@ def borrar_archivo(sender, instance, **kwargs):
 
 
 class Validacion(models.Model):
-    """Historial de decisiones del verificador sobre una actividad. No se edita ni se borra."""
+    """Historial de decisiones del verificador sobre una actividad. La decisión no se edita ni se borra.
+    Si no fue aprobada, aquí mismo queda la respuesta del funcionario al reenviarla (una por decisión)."""
+    DIAS_RESPUESTA = 5  # días hábiles para corregir o apelar, sin contar el día de la decisión
     RESULTADOS = [(v, v) for v in (Atencion.APROBADA, Atencion.CORRECCION, Atencion.RECHAZADA)]
 
     atencion = models.ForeignKey(Atencion, on_delete=models.CASCADE, related_name='validaciones')
@@ -233,6 +235,11 @@ class Validacion(models.Model):
     resultado = models.CharField(max_length=25, choices=RESULTADOS)
     observacion = models.CharField(max_length=500, blank=True, default='')
     fecha = models.DateTimeField(auto_now_add=True)
+    respuesta = models.CharField(max_length=500, blank=True, default='')
+    respondida_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
+                                       related_name='apelaciones')
+    respondida_el = models.DateTimeField(null=True, blank=True)
+    descripcion_anterior = models.TextField(blank=True, default='')  # si al corregir cambió la descripción
 
     class Meta:
         ordering = ['-id']

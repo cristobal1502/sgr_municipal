@@ -2,13 +2,17 @@
 
   1. El funcionario marca la actividad como realizada y adjunta su respaldo (foto o PDF).
   2. Un verificador —que no sea parte de esa actividad— la aprueba, pide corrección o la rechaza.
-  3. El punto se suma al aprobar. Si se corrige, vuelve a quedar por validar.
+  3. El punto se suma al aprobar.
+  4. Si no la aprueba, el funcionario tiene 5 días hábiles para corregir o apelar: explica qué cambió (o por qué
+     no está de acuerdo), adjunta lo que falte y la reenvía. Vuelve a quedar por validar.
 
 Las reglas están en funciones sin 'request' para que las use también la API REST (sgrApi).
 """
+from datetime import datetime, time, timedelta
+
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
@@ -16,8 +20,8 @@ from django.views.decorators.http import require_http_methods
 from . import matriz as M
 from . import permisos as P
 from .api import (
-    ErrorApi, api_login_requerido, atenciones_visibles, con_errores, exigir, leer_json, puede_mover_tubo,
-    serializar_atencion,
+    ErrorApi, api_login_requerido, atenciones_visibles, con_errores, es_a_cargo, exigir, leer_json, limite_respuesta,
+    plazo_respuesta, puede_mover_tubo, serializar_atencion,
 )
 from .models import Atencion, Evidencia, Validacion
 
@@ -50,8 +54,22 @@ def motivo_no_valida(user, atencion):
     return ''
 
 
+POR_CORREGIR = (Atencion.CORRECCION, Atencion.RECHAZADA)
+
+
+def plazo_vencido(atencion):
+    plazo = plazo_respuesta(atencion)
+    return plazo is not None and plazo < timezone.localdate()
+
+
 def recibe_evidencia(atencion):
-    return atencion.validacion in (Atencion.POR_VALIDAR, Atencion.CORRECCION, Atencion.RECHAZADA)
+    return atencion.validacion == Atencion.POR_VALIDAR or (
+        atencion.validacion in POR_CORREGIR and not plazo_vencido(atencion))
+
+
+def puede_reenviar(user, atencion):
+    """Corrige o apela quien hizo la actividad o quien la registró, dentro del plazo."""
+    return atencion.validacion in POR_CORREGIR and es_a_cargo(user, atencion) and not plazo_vencido(atencion)
 
 
 def tipo_de_archivo(archivo):
@@ -65,7 +83,7 @@ def tipo_de_archivo(archivo):
 
 
 def agregar_evidencia(pk, archivo, user):
-    """Adjunta un archivo. Si la actividad estaba rechazada o en corrección, vuelve a quedar por validar."""
+    """Adjunta un archivo. Si la actividad está en corrección o rechazada, además hay que reenviarla."""
     if not archivo or not archivo.size:
         raise ErrorApi('campo_vacio', 'archivo')
     if archivo.size > MAX_MB * 1024 * 1024:
@@ -75,22 +93,20 @@ def agregar_evidencia(pk, archivo, user):
         atencion = Atencion.objects.select_for_update().get(pk=pk)
         if atencion.estado != Atencion.EJECUTADA:
             raise ErrorApi('no_realizada', status=409)
+        if plazo_vencido(atencion):
+            raise ErrorApi('plazo_vencido', detalle=plazo_respuesta(atencion).isoformat(), status=409)
         if not recibe_evidencia(atencion):
             raise ErrorApi('ya_validada' if atencion.validacion else 'no_requiere_validacion', status=409)
         if atencion.evidencias.count() >= MAX_ARCHIVOS:
             raise ErrorApi('archivo_maximo', 'archivo', str(MAX_ARCHIVOS), status=409)
-        evidencia = Evidencia.objects.create(
+        return Evidencia.objects.create(
             atencion=atencion, archivo=archivo, nombre_original=archivo.name[-150:], tipo=tipo,
             tamano=archivo.size, subida_por=user)
-        if atencion.validacion != Atencion.POR_VALIDAR:
-            atencion.validacion = Atencion.POR_VALIDAR
-            atencion.save(update_fields=['validacion'])
-    return evidencia
 
 
 def puede_quitar(user, evidencia, atencion, ultima):
     """Solo quien la subió, y mientras ningún verificador haya decidido con ella a la vista."""
-    return (evidencia.subida_por_id == user.pk and atencion.validacion == Atencion.POR_VALIDAR
+    return (evidencia.subida_por_id == user.pk and recibe_evidencia(atencion)
             and (ultima is None or evidencia.subida_el > ultima.fecha))
 
 
@@ -98,14 +114,44 @@ def quitar_evidencia(evidencia_pk, user):
     with transaction.atomic():
         evidencia = Evidencia.objects.get(pk=evidencia_pk)
         atencion = Atencion.objects.select_for_update().get(pk=evidencia.atencion_id)
-        ultima = atencion.validaciones.first()
-        if not puede_quitar(user, evidencia, atencion, ultima):
+        if not puede_quitar(user, evidencia, atencion, atencion.validaciones.first()):
             raise ErrorApi('evidencia_revisada', status=409)
         evidencia.delete()
-        # Si era la única corrección enviada, la actividad vuelve a lo que había decidido el verificador.
-        if ultima is not None and not atencion.evidencias.filter(subida_el__gt=ultima.fecha).exists():
-            atencion.validacion = ultima.resultado
-            atencion.save(update_fields=['validacion'])
+
+
+def _texto(valor, campo, maximo=MAX_OBSERVACION):
+    valor = valor.strip() if isinstance(valor, str) else ''
+    if len(valor) > maximo:
+        raise ErrorApi('texto_largo', campo, str(maximo))
+    return valor
+
+
+def reenviar(pk, user, respuesta, descripcion=None):
+    """El funcionario corrige lo observado o apela el rechazo, y la actividad vuelve a la bandeja.
+    'respuesta' explica qué cambió; 'descripcion' es opcional y corrige la de la actividad."""
+    respuesta = _texto(respuesta, 'respuesta')
+    if not respuesta:
+        raise ErrorApi('campo_vacio', 'respuesta')
+    descripcion = _texto(descripcion, 'descripcion', 5000) if descripcion is not None else None
+    if descripcion is not None and len(descripcion) < 10:
+        raise ErrorApi('texto_corto', 'descripcion')
+    with transaction.atomic():
+        atencion = Atencion.objects.select_for_update().get(pk=pk)
+        if atencion.validacion not in POR_CORREGIR:
+            raise ErrorApi('nada_que_corregir', status=409)
+        if plazo_vencido(atencion):
+            raise ErrorApi('plazo_vencido', detalle=plazo_respuesta(atencion).isoformat(), status=409)
+        if not puede_reenviar(user, atencion):
+            raise ErrorApi('prohibido', status=403)
+        if not atencion.evidencias.exists():
+            raise ErrorApi('sin_evidencia', status=409)
+        decision = atencion.validaciones.first()
+        decision.respuesta, decision.respondida_por, decision.respondida_el = respuesta, user, timezone.now()
+        if descripcion is not None and descripcion != atencion.descripcion:
+            decision.descripcion_anterior, atencion.descripcion = atencion.descripcion, descripcion
+        decision.save(update_fields=['respuesta', 'respondida_por', 'respondida_el', 'descripcion_anterior'])
+        atencion.validacion = Atencion.POR_VALIDAR
+        atencion.save(update_fields=['validacion', 'descripcion'])
 
 
 def resolver(pk, user, resultado, observacion=''):
@@ -113,9 +159,7 @@ def resolver(pk, user, resultado, observacion=''):
     Una actividad ya aprobada solo se puede rechazar (se anula el punto). Devuelve la alerta del 120%."""
     if resultado not in dict(Validacion.RESULTADOS):
         raise ErrorApi('referencia_invalida', 'resultado')
-    observacion = observacion.strip() if isinstance(observacion, str) else ''
-    if len(observacion) > MAX_OBSERVACION:
-        raise ErrorApi('texto_largo', 'observacion', str(MAX_OBSERVACION))
+    observacion = _texto(observacion, 'observacion')
     if resultado != Atencion.APROBADA and not observacion:
         raise ErrorApi('campo_vacio', 'observacion')
     with transaction.atomic():
@@ -170,21 +214,25 @@ def serializar_evidencia(e):
 
 def serializar_validacion(v):
     return {'resultado': v.resultado, 'observacion': v.observacion, 'fecha': _cuando(v.fecha),
-            'verificador': P.nombre_visible(v.verificador) if v.verificador else 'Registro anterior'}
+            'verificador': P.nombre_visible(v.verificador) if v.verificador else 'Registro anterior',
+            'respuesta': v.respuesta, 'descripcionAnterior': v.descripcion_anterior,
+            'respondidaPor': P.nombre_visible(v.respondida_por) if v.respondida_por else '',
+            'respondidaEl': _cuando(v.respondida_el) if v.respondida_el else ''}
 
 
 def detalle(user, pk):
     """Todo lo que necesita la ventana de evidencias: archivos, historial y qué puede hacer este usuario."""
     atencion = obtener_visible(user, pk)
-    historial = list(atencion.validaciones.select_related('verificador'))
+    historial = list(atencion.validaciones.select_related('verificador', 'respondida_por'))
     ultima = historial[0] if historial else None
     motivo = motivo_no_valida(user, atencion)
     return {
-        'atencion': serializar_atencion(atencion),
+        'atencion': serializar_atencion(atencion, user),
         'evidencias': [{**serializar_evidencia(e), 'puedeQuitar': puede_quitar(user, e, atencion, ultima)}
                        for e in atencion.evidencias.select_related('subida_por')],
         'historial': [serializar_validacion(v) for v in historial],
         'puedeSubir': puede_mover_tubo(user) and recibe_evidencia(atencion),
+        'puedeReenviar': puede_reenviar(user, atencion),
         'puedeValidar': not motivo and atencion.validacion == Atencion.POR_VALIDAR,
         'puedeAnular': not motivo and atencion.validacion == Atencion.APROBADA,
         'esVerificador': not motivo,  # si sube evidencia, dejará de poder validar esta actividad
@@ -198,10 +246,44 @@ def pendientes(qs):
     return qs.filter(validacion=Atencion.POR_VALIDAR, evidencias__isnull=False).distinct()
 
 
-def por_completar(qs):
-    """Actividades realizadas que esperan al funcionario: sin evidencia, en corrección o rechazadas."""
-    return qs.filter(Q(validacion=Atencion.POR_VALIDAR, evidencias__isnull=True)
-                     | Q(validacion__in=(Atencion.CORRECCION, Atencion.RECHAZADA)))
+def sin_evidencia(qs):
+    return qs.filter(validacion=Atencion.POR_VALIDAR, evidencias__isnull=True)
+
+
+def _con_plazo(qs):
+    """Agrega 'en_plazo': si la última decisión todavía se puede corregir o apelar."""
+    hoy = timezone.localdate()
+    desde = hoy
+    while True:  # la decisión más antigua que hoy sigue dentro del plazo
+        anterior = desde - timedelta(days=1)
+        inicio = timezone.make_aware(datetime.combine(anterior, time.min))
+        if limite_respuesta(Validacion(fecha=inicio)) < hoy:
+            break
+        desde = anterior
+    inicio = timezone.make_aware(datetime.combine(desde, time.min))
+    return qs.annotate(en_plazo=Exists(Validacion.objects.filter(atencion=OuterRef('pk'), fecha__gte=inicio)))
+
+
+def por_corregir(qs):
+    """En corrección o rechazadas que todavía se pueden reenviar."""
+    return _con_plazo(qs.filter(validacion__in=POR_CORREGIR)).filter(en_plazo=True)
+
+
+def plazo_perdido(qs):
+    return _con_plazo(qs.filter(validacion__in=POR_CORREGIR)).filter(en_plazo=False)
+
+
+# Filtros de la pestaña «Historial de atenciones» (mismos nombres que en ingreso_atencion.js)
+FILTROS_HISTORIAL = {
+    'todas': lambda qs: qs,
+    'pendientes': lambda qs: qs.filter(estado=Atencion.PREPARACION),
+    'sin_evidencia': sin_evidencia,
+    'por_corregir': por_corregir,
+    'por_validar': pendientes,
+    'aprobadas': lambda qs: qs.filter(validacion=Atencion.APROBADA),
+    'plazo_vencido': plazo_perdido,
+}
+HISTORIAL_POR_PAGINA = 10
 
 
 # ------------------------------------------------------------------ API web
@@ -222,19 +304,53 @@ def lista(request):
     conteo = {v: 0 for v, _ in Atencion.VALIDACIONES}
     conteo.update(qs.order_by().values('validacion').annotate(n=Count('pk')).values_list('validacion', 'n'))
     conteo[Atencion.POR_VALIDAR] = pendientes(qs).count()
-    conteo[SIN_EVIDENCIA] = qs.filter(validacion=Atencion.POR_VALIDAR, evidencias__isnull=True).count()
+    conteo[SIN_EVIDENCIA] = sin_evidencia(qs).count()
 
     estado = request.GET.get('estado') or Atencion.POR_VALIDAR
     if estado == Atencion.POR_VALIDAR:
         qs = pendientes(qs)
     elif estado == SIN_EVIDENCIA:
-        qs = qs.filter(validacion=Atencion.POR_VALIDAR, evidencias__isnull=True)
+        qs = sin_evidencia(qs)
     elif estado in conteo:
         qs = qs.filter(validacion=estado)
     else:
         raise ErrorApi('referencia_invalida', 'estado')
     qs = qs.order_by('ejecutada_el', 'id')  # primero lo que lleva más tiempo esperando
-    return JsonResponse({'actividades': [serializar_atencion(a) for a in qs[:500]], 'conteo': conteo})
+    return JsonResponse({'actividades': [serializar_atencion(a, request.user) for a in qs[:500]], 'conteo': conteo})
+
+
+@api_login_requerido
+@con_errores
+@require_http_methods(['GET'])
+def historial(request):
+    """Pestaña «Historial de atenciones»: las visibles para el usuario, por filtro y página.
+    Con mias=1, solo aquellas en que es el responsable."""
+    qs = atenciones_visibles(request.user)
+    if request.GET.get('mias') == '1':
+        qs = qs.filter(responsable=request.user)
+    filtro = request.GET.get('filtro') or 'todas'
+    if filtro not in FILTROS_HISTORIAL:
+        raise ErrorApi('referencia_invalida', 'filtro')
+    conteo = {nombre: f(qs).count() for nombre, f in FILTROS_HISTORIAL.items()}
+    total = conteo[filtro]
+    paginas = max(1, -(-total // HISTORIAL_POR_PAGINA))
+    pagina = request.GET.get('pagina') or '1'
+    pagina = min(max(1, int(pagina)) if pagina.isdecimal() else 1, paginas)
+    inicio = (pagina - 1) * HISTORIAL_POR_PAGINA
+    qs = FILTROS_HISTORIAL[filtro](qs).order_by('-fecha', '-id')
+    return JsonResponse({'resultados': [serializar_atencion(a, request.user) for a in qs[inicio:inicio + HISTORIAL_POR_PAGINA]],
+                         'total': total, 'pagina': pagina, 'paginas': paginas, 'conteo': conteo})
+
+
+@api_login_requerido
+@con_errores
+@require_http_methods(['POST'])
+def reenviar_revision(request, pk):
+    """Corrección o apelación del funcionario: {respuesta, descripcion (opcional)}."""
+    obtener_visible(request.user, pk)
+    datos = leer_json(request)
+    reenviar(pk, request.user, datos.get('respuesta'), datos.get('descripcion'))
+    return JsonResponse(detalle(request.user, pk))
 
 
 @api_login_requerido

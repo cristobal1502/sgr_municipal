@@ -225,6 +225,8 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
     ejecutadaEl = serializers.DateField(source='ejecutada_el', read_only=True)
     puntaje = serializers.IntegerField(read_only=True, help_text='1 si sumó a la matriz, 0 si no. Se otorga al aprobar la evidencia.')
     validacion = serializers.CharField(read_only=True, help_text='Por validar, Aprobada, Corrección solicitada o Rechazada. Vacío: no requiere validación.')
+    plazoRespuesta = serializers.SerializerMethodField(
+        help_text='Último día para corregir o apelar (AAAA-MM-DD), si está en corrección o rechazada.')
     evidencias = serializers.SerializerMethodField(help_text='Cantidad de archivos adjuntos.')
     topeAlcanzado = serializers.BooleanField(source='tope_alcanzado', read_only=True,
                                              help_text='true si no sumó porque el ítem ya estaba en el 120%.')
@@ -233,6 +235,10 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
 
     def get_responsableNombre(self, a) -> str:
         return P.nombre_visible(a.responsable)
+
+    def get_plazoRespuesta(self, a) -> str | None:
+        plazo = reglas.plazo_respuesta(a)
+        return plazo.isoformat() if plazo else None
 
     def get_evidencias(self, a) -> int:
         return len(a.evidencias.all())
@@ -282,7 +288,14 @@ class AtencionSerializer(ReglasDeNegocioSerializer):
                 valores['etapa'] = a.etapa  # sigue en preparación: no pierde su avance en el tubo
             for campo, valor in valores.items():
                 setattr(a, campo, valor)
-            alerta = M.pedir_validacion(a)  # corregida: vuelve a esperar al verificador, sin puntaje
+            if a.validaciones.exists():
+                # Ya la revisaron: se puede corregir, pero no sacarla de la validación. Para que la vuelvan
+                # a revisar hay que reenviarla (acción 'reenviar').
+                alerta = None
+                if not M.puede_sumar(a):
+                    raise reglas.ErrorApi('ya_validada', status=409)
+            else:
+                alerta = M.pedir_validacion(a)
             a.save()
         a = Atencion.objects.select_related('tipo', 'subatencion', 'delegacion', 'responsable', 'item',
                                             'organizacion').get(pk=a.pk)
@@ -378,6 +391,12 @@ class EvidenciaSerializer(serializers.Serializer):
     tamano = serializers.IntegerField(read_only=True, help_text='Bytes.')
     subidaPor = serializers.CharField(read_only=True)
     subidaEl = serializers.CharField(read_only=True)
+
+
+class ReenviarSerializer(serializers.Serializer):
+    respuesta = serializers.CharField(max_length=500, help_text='Qué se corrigió, o por qué se apela.')
+    descripcion = serializers.CharField(required=False, min_length=10,
+                                        help_text='Opcional: nueva descripción de la actividad.')
 
 
 class ValidarSerializer(serializers.Serializer):

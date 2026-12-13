@@ -113,6 +113,11 @@
     </div>
 
     {% if sgr_puede_registrar %}
+    <div class="admin-tabs" role="tablist" aria-label="Atenciones">
+      <button type="button" class="admin-tab active" role="tab" id="tabNueva" data-ver="nueva" aria-selected="true" aria-controls="panelNueva">Nueva atención</button>
+      <button type="button" class="admin-tab" role="tab" id="tabHistorial" data-ver="historial" aria-selected="false" aria-controls="panelHistorial">Historial de atenciones</button>
+    </div>
+    <div id="panelNueva" role="tabpanel" aria-labelledby="tabNueva">
     <div class="settings-card">
       <form id="atencionForm" novalidate>
         <div class="field-group-2">
@@ -216,15 +221,22 @@
         </div>
       </form>
     </div>
-    {% else %}
-    <p class="empty-state">Tu rol no tiene el permiso «Registrar actividades». Puedes consultar las atenciones de tu alcance más abajo.</p>
+    </div>
     {% endif %}
 
-    <div class="section" style="margin-top:30px;">
-      <div class="section-head">
-        <h2>Atenciones registradas</h2>
-        <span class="meta" id="contador"></span>
+    <div class="section" id="panelHistorial"{% if sgr_puede_registrar %} role="tabpanel" aria-labelledby="tabHistorial" hidden{% endif %}>
+      <div class="filtros-rapidos" id="filtros" role="group" aria-label="Filtrar el historial">
+        <button type="button" class="filtro-btn" data-filtro="todas" aria-pressed="false">Todas <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="pendientes" aria-pressed="false">Pendientes <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="sin_evidencia" aria-pressed="false">Falta evidencia <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="por_corregir" aria-pressed="false">Por corregir <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="por_validar" aria-pressed="false">Por validar <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="aprobadas" aria-pressed="false">Aprobadas <span>0</span></button>
+        <button type="button" class="filtro-btn" data-filtro="plazo_vencido" aria-pressed="false">Plazo vencido <span>0</span></button>
       </div>
+      {% if sgr_ve_de_otros %}
+      <label class="check-inline historial-mias"><input type="checkbox" id="soloMias"> Solo en las que soy responsable</label>
+      {% endif %}
       <div class="table-scroll">
         <table class="history-table">
           <thead>
@@ -243,7 +255,11 @@
           <tbody id="tablaBody"></tbody>
         </table>
       </div>
-      <p class="empty-state" id="emptyState" style="display:none;">Aún no hay atenciones registradas.</p>
+      <p class="empty-state" id="emptyState" style="display:none;"></p>
+      <div class="pagination-row">
+        <span class="pagination-info" id="contador"></span>
+        <div class="pagination-controls" id="paginas"></div>
+      </div>
     </div>
   </main>
 </div>

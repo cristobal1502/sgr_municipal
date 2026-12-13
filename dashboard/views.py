@@ -13,7 +13,7 @@ from django.utils import timezone
 from . import matriz as M
 from . import permisos as P
 from .api import BUSQUEDA_MAX_EXPORTAR, ErrorApi, atenciones_visibles, filtrar_busqueda
-from .evidencias import pendientes, por_completar
+from .evidencias import pendientes, por_corregir, sin_evidencia
 from .indicadores import indicadores, trimestre_por_crear
 from .models import (
     Atencion, Delegacion, ItemMeta, OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
@@ -105,7 +105,8 @@ def contexto_dashboard(user, delegacion=None):
         'kpi': indicadores(user, atenciones, delegacion),
         'trimestre_pendiente': trimestre_por_crear(),
         'n_por_validar': pendientes(atenciones).count() if P.tiene_permiso(user, P.PERM_VALIDAR) else 0,
-        'n_por_completar': por_completar(atenciones.filter(responsable=user)).count(),
+        'n_sin_evidencia': sin_evidencia(atenciones.filter(responsable=user)).count(),
+        'n_por_corregir': por_corregir(atenciones.filter(responsable=user)).count(),
     }
 
     if tipo == P.DASH_ADMINISTRADOR:

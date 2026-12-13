@@ -188,7 +188,7 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
             'responsableNombre': 'Juan Pérez', 'beneficiario': 'Persona natural', 'organizacionId': None,
             'organizacionNombre': '', 'fechaCompromiso': None, 'etapa': 'Realizado',
             'ejecutadaEl': '2026-11-26', 'puntaje': 0, 'topeAlcanzado': False,
-            'validacion': 'Por validar', 'evidencias': 0, 'vencido': False,
+            'validacion': 'Por validar', 'plazoRespuesta': None, 'evidencias': 0, 'vencido': False,
             'alerta': None},
     errores_400=[('telefono_invalido', 'telefono', ''), ('sub_no_corresponde', 'subId', ''),
                  ('fecha_futura', 'fecha', ''), ('limite_diario', 'fecha', '7'),
@@ -229,8 +229,8 @@ class AtencionViewSet(BaseViewSet):
     @extend_schema(methods=['GET'], tags=['Atenciones'], summary='Listar las evidencias de una atención',
                    responses={200: S.EvidenciaSerializer(many=True), 401: E401, 404: E404})
     @extend_schema(methods=['POST'], tags=['Atenciones'], summary='Adjuntar una evidencia',
-                   description='Requiere «Registrar actividades». Si estaba rechazada o en corrección, vuelve a '
-                               '«Por validar».',
+                   description='Requiere «Registrar actividades». Si está rechazada o en corrección, después hay '
+                               'que reenviarla a revisión.',
                    request={'multipart/form-data': S.EvidenciaSubirSerializer},
                    responses={201: S.EvidenciaSerializer, 401: E401, 403: E403, 404: E404,
                               400: _error('Archivo inválido.', ('archivo_formato', 'archivo', 'JPG, PNG o PDF'),
@@ -254,6 +254,21 @@ class AtencionViewSet(BaseViewSet):
         if evidencia is None:
             raise NotFound
         return EV.respuesta_archivo(evidencia)
+
+    @extend_schema(tags=['Atenciones'], summary='Corregir o apelar: reenviar a revisión',
+                   description='Para una atención rechazada o en corrección. Lo hace el responsable o quien la '
+                               'registró, hasta 5 días hábiles después de la decisión (plazoRespuesta).',
+                   request=S.ReenviarSerializer,
+                   responses={200: S.AtencionSerializer, 401: E401, 403: E403, 404: E404,
+                              400: _error('Datos inválidos.', ('campo_vacio', 'respuesta', '')),
+                              409: _error('No se puede reenviar.', ('plazo_vencido', None, '2026-12-18'),
+                                          ('nada_que_corregir', None, ''), ('sin_evidencia', None, ''))})
+    @action(detail=True, methods=['post'], url_path='reenviar')
+    def reenviar(self, request, pk=None):
+        atencion = self.get_object()
+        datos = request.data if isinstance(request.data, dict) else {}
+        EV.reenviar(atencion.pk, request.user, datos.get('respuesta'), datos.get('descripcion'))
+        return Response(self.get_serializer(self.get_queryset().get(pk=atencion.pk)).data)
 
     @extend_schema(tags=['Atenciones'], summary='Validar una atención',
                    description='Requiere «Validar evidencias». Aprobar suma el punto; pedir corrección o rechazar '
