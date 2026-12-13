@@ -135,10 +135,10 @@ class RecursoViewSet(BaseViewSet):
 # ====================================================== PERSONA 1
 @documentar(
     'Delegaciones', 'una delegación', 'delegaciones', S.DelegacionSerializer,
-    entrada={'codigo': 'DEL-005', 'nombre': 'La Herradura', 'direccion': 'Av. Costanera 100',
-             'comuna': 'Coquimbo', 'estado': 'Activo'},
-    salida={'id': 5, 'codigo': 'DEL-005', 'nombre': 'La Herradura', 'direccion': 'Av. Costanera 100',
-            'comuna': 'Coquimbo', 'estado': 'Activo'},
+    entrada={'codigo': 'DEL-007', 'nombre': 'Delegación de ejemplo', 'direccion': 'Calle Ejemplo 100',
+             'comuna': 'La Serena', 'estado': 'Activo'},
+    salida={'id': 7, 'codigo': 'DEL-007', 'nombre': 'Delegación de ejemplo', 'direccion': 'Calle Ejemplo 100',
+            'comuna': 'La Serena', 'estado': 'Activo'},
     errores_400=[('campo_vacio', 'nombre', ''), ('texto_largo', 'comuna', '80')],
     nota_lectura='Cualquier usuario autenticado.',
     nota_escritura='Requiere el permiso «Administrar catálogos».',
@@ -180,7 +180,7 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
     entrada=EJ_ATENCION,
     salida={'id': 12, 'codigo': 'AT-012', **{k: v for k, v in EJ_ATENCION.items()},
             'clasificacion': 'Atención ciudadana', 'tipoNombre': 'Atención inicial', 'subNombre': 'Ficha FIBE',
-            'itemNombre': 'Atención social', 'delegacionNombre': 'Coquimbo Centro',
+            'itemNombre': 'Atención social', 'delegacionNombre': 'Centro',
             'responsableNombre': 'Juan Pérez', 'beneficiario': 'Persona natural', 'organizacionId': None,
             'organizacionNombre': '', 'fechaCompromiso': '2026-12-03', 'etapa': 'Realizado',
             'ejecutadaEl': '2026-11-26', 'puntaje': 1, 'topeAlcanzado': False, 'vencido': False,
@@ -193,7 +193,7 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
     nota_escritura=('Requiere «Registrar actividades». Máximo 7 actividades por funcionario al día, y solo '
                     'fechas de semanas abiertas (hasta el lunes siguiente). El puntaje (tope 120% del ítem) '
                     'se calcula solo. Al editar: no se puede devolver una Ejecutada a Preparación (409) ni '
-                    'editar una de semana cerrada (409).'),
+                    'editar una de semana cerrada (409). El trimestre de la fecha debe estar creado (409).'),
     extra={'nota_borrar': 'Solo si su semana no está cerrada (409 en otro caso).',
            'e409_update': _error('Semana cerrada, o se intentó devolver una Ejecutada a Preparación.',
                                  ('semana_cerrada', 'fecha', '2026-11-16'),
@@ -241,7 +241,7 @@ EJ_DIRECTIVA = {'presidente': {'nombre': 'Rosa Álvarez', 'rut': '10.234.567-3',
                 'tesorero': {'nombre': 'Pedro Contreras', 'rut': '11.345.678-7', 'telefono': '+56 9 6002 4002'},
                 'secretario': {'nombre': 'Lucía Rivas', 'rut': '12.456.789-0', 'telefono': '+56 9 6003 4003'}}
 EJ_ORGANIZACION = {'nombre': 'Club Deportivo El Faro', 'tipo': 'Funcional',
-                   'subcategoria': 'Organización Deportiva', 'delegacionId': 1, 'sector': 'Coquimbo Centro',
+                   'subcategoria': 'Organización Deportiva', 'delegacionId': 1, 'sector': 'Centro',
                    'directiva': EJ_DIRECTIVA, 'telefono': '+56 9 5555 7777',
                    'verificacion': 'Pendiente de revisión', 'estado': 'Activo'}
 
@@ -249,7 +249,7 @@ EJ_ORGANIZACION = {'nombre': 'Club Deportivo El Faro', 'tipo': 'Funcional',
 @documentar(
     'Organizaciones comunitarias', 'una organización', 'organizaciones comunitarias', S.OrganizacionSerializer,
     entrada=EJ_ORGANIZACION,
-    salida={'id': 7, 'codigo': 'ORG-007', **EJ_ORGANIZACION, 'delegacionNombre': 'Coquimbo Centro'},
+    salida={'id': 7, 'codigo': 'ORG-007', **EJ_ORGANIZACION, 'delegacionNombre': 'Centro'},
     errores_400=[('rut_invalido', 'directiva.presidente.rut', ''), ('rut_repetido', 'directiva.tesorero.rut', ''),
                  ('campo_vacio', 'subcategoria', '')],
     nota_lectura='Cualquier usuario autenticado. ' + NOTA_SENSIBLE +
@@ -318,7 +318,7 @@ class ReclamoViewSet(BaseViewSet):
                examples=[OpenApiExample('Funcionario', response_only=True, value={
                    'id': 2, 'usuario': 'juan.perez', 'nombre': 'Juan Pérez', 'rol': 'Funcionario',
                    'perfil': 'administrativo', 'alcance': 'Propio', 'permisos': ['Ver panel', 'Registrar actividades'],
-                   'delegaciones': [{'id': 1, 'nombre': 'Coquimbo Centro'}],
+                   'delegaciones': [{'id': 1, 'nombre': 'Centro'}],
                    'esAdministrador': False, 'esDelegado': False})])
 class YoView(APIView):
     def get(self, request):

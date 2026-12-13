@@ -13,13 +13,15 @@ from django.utils import timezone
 from . import matriz as M
 from . import permisos as P
 from .api import BUSQUEDA_MAX_EXPORTAR, ErrorApi, atenciones_visibles, filtrar_busqueda
+from .indicadores import indicadores, trimestre_por_crear
 from .models import (
-    Atencion, Delegacion, ItemMeta, OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion,
+    Atencion, Delegacion, ItemMeta, OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
 )
 
 # Slugs válidos de los mantenedores (deben coincidir con crud.js y con las pestañas)
-ENTIDADES_ADMIN = ['delegaciones', 'roles', 'usuarios', 'items', 'tipos-atencion', 'sub-atenciones']
-ENTIDADES_USUARIOS = {'roles', 'usuarios'}  # el resto usa el permiso "Administrar catálogos"
+ENTIDADES_ADMIN = ['delegaciones', 'roles', 'usuarios', 'items', 'trimestres', 'tipos-atencion', 'sub-atenciones']
+# Permiso que exige cada mantenedor; el resto usa «Administrar catálogos»
+PERMISO_ENTIDAD = {'roles': P.PERM_USUARIOS, 'usuarios': P.PERM_USUARIOS, 'trimestres': P.PERM_TRIMESTRES}
 
 # slug → (título, descripción, modelo para contar registros)
 MANTENEDORES = {
@@ -27,6 +29,7 @@ MANTENEDORES = {
     'roles': ('Roles y permisos', 'Definir qué puede hacer cada perfil y su alcance.', Rol),
     'delegaciones': ('Delegaciones', 'Sedes territoriales donde se registra la gestión.', Delegacion),
     'items': ('Ítems y metas', 'Ítems de medición del período.', ItemMeta),
+    'trimestres': ('Trimestres', 'Períodos de medición de la Matriz SGR.', Trimestre),
     'tipos-atencion': ('Tipos de atención', 'Catálogo de tipos de gestión.', TipoAtencion),
     'sub-atenciones': ('Sub atenciones', 'Detalle de cada tipo de atención.', SubAtencion),
 }
@@ -53,7 +56,7 @@ def _accesos_mantenedores(user):
     """Mantenedores a los que el usuario tiene acceso (con la cantidad de registros)."""
     accesos = []
     for slug in ENTIDADES_ADMIN:
-        permiso = P.PERM_USUARIOS if slug in ENTIDADES_USUARIOS else P.PERM_CATALOGOS
+        permiso = PERMISO_ENTIDAD.get(slug, P.PERM_CATALOGOS)
         if not P.tiene_permiso(user, permiso):
             continue
         titulo, descripcion, modelo = MANTENEDORES[slug]
@@ -98,6 +101,8 @@ def contexto_dashboard(user, delegacion=None):
         'puede_registrar': P.tiene_permiso(user, P.PERM_REGISTRAR),
         'mes_actual': hoy.strftime('%m/%Y'),
         'delegacion_activa': delegacion,
+        'kpi': indicadores(user, atenciones, delegacion),
+        'trimestre_pendiente': trimestre_por_crear(),
     }
 
     if tipo == P.DASH_ADMINISTRADOR:
@@ -202,10 +207,10 @@ def configuraciones(request):
 
 @login_required
 def administracion(request, entidad):
-    """Una sola vista para los 6 CRUD: la plantilla y crud.js se adaptan a 'entidad'."""
+    """Una sola vista para los mantenedores: la plantilla y crud.js se adaptan a 'entidad'."""
     if entidad not in ENTIDADES_ADMIN:
         raise Http404('Mantenedor no encontrado')
-    permiso = P.PERM_USUARIOS if entidad in ENTIDADES_USUARIOS else P.PERM_CATALOGOS
+    permiso = PERMISO_ENTIDAD.get(entidad, P.PERM_CATALOGOS)
     if not P.tiene_permiso(request.user, permiso):
         raise PermissionDenied
     return render(request, 'dashboard/crud.html', {'entidad': entidad})

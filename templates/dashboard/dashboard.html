@@ -95,7 +95,7 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
       Configuraciones
     </a>
-    <div class="sidebar-foot">SGR Municipal · v2.4<br>Delegación Coquimbo</div>
+    <div class="sidebar-foot">SGR Municipal · v2.4<br>Municipalidad de La Serena</div>
   </nav>
 
   <main class="content" data-perfil="{{ perfil_dashboard }}">
@@ -106,7 +106,49 @@
       </div>
     </div>
 
-    {# ---------- Indicadores (cambian según el perfil) ---------- #}
+    {# ---------- Trimestre sin crear: si es el actual, lo ven todos; si es el siguiente, solo quien puede crearlo ---------- #}
+    {% if trimestre_pendiente.bloquea %}
+    <p class="aviso-trimestre">El trimestre {{ trimestre_pendiente.nombre }} no está creado: no se pueden registrar atenciones hasta que exista.
+      {% if sgr_puede_trimestres %}<a href="{% url 'administracion' 'trimestres' %}?nuevo=1">Crearlo ahora</a>{% else %}Pide a un administrador que lo cree.{% endif %}</p>
+    {% elif trimestre_pendiente and sgr_puede_trimestres %}
+    <p class="aviso-trimestre">Falta crear el trimestre {{ trimestre_pendiente.nombre }}, que comienza el {{ trimestre_pendiente.comienza|date:"d/m/Y" }}. Sin él no se podrán registrar atenciones.
+      <a href="{% url 'administracion' 'trimestres' %}?nuevo=1">Crearlo ahora</a></p>
+    {% endif %}
+
+    {# ---------- KPI del trimestre: mismas reglas que la Matriz SGR (indicadores.py) ---------- #}
+    <div class="section" id="bloqueKpi">
+      <div class="section-head">
+        <h2>Indicadores del trimestre</h2>
+        <span class="meta">{{ trimestre_actual }}</span>
+      </div>
+      <div class="kpi-strip">
+        <div class="kpi-cell"><span class="kpi-label">Cumplimiento de metas</span>
+          {% if kpi.hay_metas %}
+          <span class="kpi-value"><span class="sem {{ kpi.cumplimiento.semaforo }}">{{ kpi.cumplimiento.cumplimiento }}%</span></span>
+          <span class="kpi-nota">Esperado a hoy: {{ kpi.cumplimiento.esperado }}% · {{ kpi.cumplimiento.total|floatformat:"-1" }} de {{ kpi.cumplimiento.meta|floatformat:"-1" }} puntos</span>
+          {% else %}<span class="kpi-value">—</span><span class="kpi-nota">Sin funcionarios o ítems que medir</span>{% endif %}
+        </div>
+        <div class="kpi-cell"><span class="kpi-label">Compromisos realizados</span>
+          <span class="kpi-value">{% if kpi.pct_realizados is None %}—{% else %}{{ kpi.pct_realizados }}%{% endif %}</span>
+          <span class="kpi-nota">{{ kpi.realizados }} de {{ kpi.compromisos }} del trimestre</span></div>
+        <div class="kpi-cell"><span class="kpi-label">Compromisos vencidos</span>
+          <span class="kpi-value{% if kpi.vencidos %} kpi-alerta{% endif %}">{{ kpi.vencidos }}</span>
+          <span class="kpi-nota">Sin realizar y con el plazo pasado</span></div>
+        {% if es_propio %}
+        {% with yo=kpi.actividad.0 %}
+        <div class="kpi-cell"><span class="kpi-label">Días sin registrar</span>
+          <span class="kpi-value{% if yo.alerta %} kpi-alerta{% endif %}">{{ yo.dias_sin|default_if_none:"—" }}</span>
+          <span class="kpi-nota">{% if yo.ultima %}Última actividad: {{ yo.ultima|date:"d/m/Y" }}{% else %}Aún no registras actividades{% endif %}</span></div>
+        {% endwith %}
+        {% else %}
+        <div class="kpi-cell"><span class="kpi-label">Funcionarios sin registrar</span>
+          <span class="kpi-value{% if kpi.sin_registrar %} kpi-alerta{% endif %}">{{ kpi.sin_registrar }}</span>
+          <span class="kpi-nota">De {{ kpi.actividad|length }}, con {{ kpi.dias_alerta }} días o más sin actividades</span></div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ---------- Cantidades (cambian según el perfil) ---------- #}
     <div class="kpi-strip">
       {% if perfil_dashboard == 'administrador' %}
       <div class="kpi-cell"><span class="kpi-label">Usuarios activos</span><span class="kpi-value">{{ usuarios_activos }}</span></div>
@@ -130,6 +172,31 @@
     <div class="action-row">
       <a class="btn-primary" href="{% url 'ingreso_atencion' %}">Nueva atención</a>
       <a class="btn-secondary" href="{% url 'matriz' %}">Ver Matriz SGR</a>
+    </div>
+    {% endif %}
+
+    {# ---------- Actividad reciente del equipo ---------- #}
+    {% if not es_propio %}
+    <div class="section" id="bloqueActividad">
+      <div class="section-head">
+        <h2>Actividad del equipo</h2>
+        <span class="meta">Primero quienes llevan más días sin registrar</span>
+      </div>
+      <div class="table-scroll">
+      <table class="history-table">
+        <thead><tr><th>Funcionario</th><th>Cumplimiento</th><th>Última actividad</th><th>Días sin registrar</th><th>Registros del trimestre</th><th>Promedio por día hábil</th></tr></thead>
+        <tbody>
+        {% for a in kpi.actividad|slice:":10" %}
+          <tr><td><strong>{{ a.nombre }}</strong>{% if a.ausente_hoy %} <span class="chip-ausente">Ausente hoy</span>{% endif %}</td>
+              <td><span class="sem {{ a.semaforo }}">{{ a.cumplimiento }}%</span></td>
+              <td>{% if a.ultima %}{{ a.ultima|date:"d/m/Y" }}{% else %}Nunca{% endif %}</td>
+              <td{% if a.alerta %} class="kpi-alerta"{% endif %}>{{ a.dias_sin|default_if_none:"—" }}</td>
+              <td>{{ a.registros }}</td><td>{{ a.promedio }}</td></tr>
+        {% empty %}<tr><td colspan="6">Sin funcionarios activos en tus delegaciones.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if kpi.actividad|length > 10 %}<p class="kpi-nota">Se muestran 10 de {{ kpi.actividad|length }} funcionarios. El detalle está en la Matriz SGR.</p>{% endif %}
     </div>
     {% endif %}
 

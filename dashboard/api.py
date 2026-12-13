@@ -34,7 +34,7 @@ from . import matriz as M
 from . import permisos as P
 from .models import (
     Atencion, Ausencia, Delegacion, Felicitacion, ItemMeta, Reclamo,
-    OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion,
+    OrganizacionComunitaria, Perfil, Rol, SubAtencion, TipoAtencion, Trimestre,
 )
 
 CORREO_RE = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
@@ -561,9 +561,70 @@ class OrganizacionesRecurso(ConCodigo):
         return super().actualizar(obj, valores, request)
 
 
+class TrimestresRecurso(Recurso):
+    """Trimestres de medición. Se crean y se eliminan, pero no se editan: sus fechas son fijas.
+    No se puede crear uno que ya terminó, ni eliminar uno que ya comenzó."""
+    slug = 'trimestres'
+    modelo = Trimestre
+    permiso_escritura = P.PERM_TRIMESTRES
+
+    def consulta(self):
+        return Trimestre.objects.select_related('creado_por')
+
+    def serializar(self, o):
+        desde, hasta = M.rango_trimestre(o.anio, o.numero)
+        situacion = situacion_trimestre(o.anio, o.numero)
+        return {'id': o.pk, 'nombre': M.nombre_trimestre(o.anio, o.numero), 'anio': o.anio,
+                'trimestre': f'Q{o.numero}', 'desde': desde.isoformat(), 'hasta': hasta.isoformat(),
+                'periodo': f'{desde:%d/%m/%Y} – {hasta:%d/%m/%Y}', 'diasHabiles': M.dias_habiles(desde, hasta),
+                'situacion': situacion, 'puedeEliminar': situacion == 'Próximo',
+                'creadoPor': P.nombre_visible(o.creado_por) if o.creado_por else 'Sistema'}
+
+    def validar(self, datos, instancia, request):
+        if instancia is not None:
+            raise ErrorApi('trimestre_no_editable', status=409)
+        if datos.get('anio') in (None, ''):
+            raise ErrorApi('campo_vacio', 'anio')
+        try:
+            anio = int(datos['anio'])
+        except (TypeError, ValueError):
+            raise ErrorApi('numero_invalido', 'anio')
+        texto = str(datos.get('trimestre') or '').strip().upper()
+        if not texto:
+            raise ErrorApi('campo_vacio', 'trimestre')
+        m = re.match(r'Q([1-4])(?!\w)', texto)  # 'Q1' o 'Q1 · enero a marzo'
+        if not m:
+            raise ErrorApi('referencia_invalida', 'trimestre')
+        numero = int(m.group(1))
+        hoy = timezone.localdate()
+        if (anio, numero) < M.trimestre_de(hoy):
+            raise ErrorApi('trimestre_pasado', 'trimestre', f'Q{numero} {anio}')
+        if anio > hoy.year + 1:  # se planifica como máximo hasta el año siguiente
+            raise ErrorApi('numero_invalido', 'anio')
+        if Trimestre.objects.filter(anio=anio, numero=numero).exists():
+            raise ErrorApi('duplicado', 'trimestre')
+        return {'anio': anio, 'numero': numero}
+
+    def crear(self, valores, request):
+        try:
+            with transaction.atomic():
+                return Trimestre.objects.create(**valores, creado_por=request.user)
+        except IntegrityError:  # otra persona lo creó al mismo tiempo
+            raise ErrorApi('duplicado', 'trimestre')
+
+    def puede_eliminar(self, obj, request):
+        if situacion_trimestre(obj.anio, obj.numero) != 'Próximo':
+            raise ErrorApi('trimestre_iniciado', status=409)
+
+
+def situacion_trimestre(anio, q):
+    actual = M.trimestre_de(timezone.localdate())
+    return 'En curso' if (anio, q) == actual else 'Cerrado' if (anio, q) < actual else 'Próximo'
+
+
 RECURSOS = {r.slug: r for r in (
     DelegacionesRecurso(), RolesRecurso(), UsuariosRecurso(),
-    ItemsRecurso(), TiposRecurso(), SubAtencionesRecurso(), OrganizacionesRecurso(),
+    ItemsRecurso(), TiposRecurso(), SubAtencionesRecurso(), OrganizacionesRecurso(), TrimestresRecurso(),
 )}
 
 
@@ -782,6 +843,13 @@ def limite_ingreso(fecha):
     return fecha - timedelta(days=fecha.weekday()) + timedelta(days=7)
 
 
+def exigir_trimestre(dia, campo='fecha'):
+    """Todo lo que se mide pertenece a un trimestre: si el de esa fecha no está creado, no se registra."""
+    anio, q = M.trimestre_de(dia)
+    if not Trimestre.objects.filter(anio=anio, numero=q).exists():
+        raise ErrorApi('trimestre_no_creado', campo, M.nombre_trimestre(anio, q), status=409)
+
+
 def primera_fecha_abierta(hoy=None):
     """Fecha más antigua que todavía se puede ingresar hoy."""
     hoy = hoy or timezone.localdate()
@@ -882,6 +950,7 @@ def _validar_atencion(datos, user, excluir=None):
         raise ErrorApi('fecha_futura', 'fecha')
     if hoy > limite_ingreso(fecha):
         raise ErrorApi('semana_cerrada', 'fecha', limite_ingreso(fecha).isoformat())
+    exigir_trimestre(fecha)
 
     del_dia = Atencion.objects.filter(responsable=responsable, fecha=fecha)
     if excluir is not None:
@@ -960,6 +1029,7 @@ def _fecha_ejecucion(texto, atencion):
         raise ErrorApi('ejecucion_anterior', 'fecha', atencion.fecha.isoformat())
     if hoy > limite_ingreso(dia):
         raise ErrorApi('semana_cerrada', 'fecha', limite_ingreso(dia).isoformat())
+    exigir_trimestre(dia)  # el punto se suma al trimestre en que se realizó
     return dia
 
 
@@ -1355,14 +1425,17 @@ def puede_gestionar_equipo(user):
     return user.is_superuser or P.es_delegado(user)
 
 
-def equipo_de(delegacion):
-    """Funcionarios activos de la delegación que registran actividades. Se excluyen los
+def equipo_de(*delegaciones):
+    """Funcionarios activos de la delegación (o delegaciones, sin repetir personas) que registran actividades. Se excluyen los
     administradores del sistema (rol con «Gestionar usuarios»): no son parte del equipo territorial."""
-    candidatos = (User.objects.filter(is_active=True, perfil__delegaciones=delegacion)
+    candidatos = (User.objects.filter(is_active=True, perfil__delegaciones__in=delegaciones)
                   .select_related('perfil__rol').distinct().order_by('first_name', 'last_name', 'username'))
     ids = [u.pk for u in candidatos
            if P.PERM_REGISTRAR in (u.perfil.rol.permisos or []) and P.PERM_USUARIOS not in (u.perfil.rol.permisos or [])]
     return candidatos.filter(pk__in=ids)
+
+
+BRECHA_MAXIMA = 30  # puntos porcentuales entre el funcionario más avanzado y el más atrasado
 
 
 def _leer_trimestre(texto):
@@ -1376,17 +1449,17 @@ def _leer_trimestre(texto):
 
 
 def trimestres_disponibles():
-    """Trimestres para el selector: desde el de la actividad más antigua hasta el actual."""
-    hoy = timezone.localdate()
-    primera = Atencion.objects.order_by('fecha').values_list('fecha', flat=True).first() or hoy
+    """Trimestres para el selector: los creados en Administración, más el actual y los que ya tienen
+    actividades (aunque no se hayan creado, para no esconder información)."""
+    claves = set(Trimestre.objects.values_list('anio', 'numero'))
+    claves.add(M.trimestre_de(timezone.localdate()))
+    claves.update(M.trimestre_de(mes) for mes in Atencion.objects.order_by().dates('fecha', 'month'))
     lista = []
-    anio, q = M.trimestre_de(hoy)
-    inicio = min(M.trimestre_de(primera), (hoy.year, 1))  # al menos todo el año en curso
-    while (anio, q) >= inicio and len(lista) < 20:
+    for anio, q in sorted(claves, reverse=True)[:20]:
         desde, hasta = M.rango_trimestre(anio, q)
         lista.append({'valor': f'{anio}-Q{q}', 'nombre': M.nombre_trimestre(anio, q),
-                      'desde': desde.isoformat(), 'hasta': hasta.isoformat()})
-        anio, q = M.trimestre_anterior(anio, q)
+                      'desde': desde.isoformat(), 'hasta': hasta.isoformat(),
+                      'situacion': situacion_trimestre(anio, q)})
     return lista
 
 
@@ -1447,7 +1520,7 @@ def matriz_equipo(request):
 
     equipo = []
     por_item = {i.pk: {'itemId': i.pk, 'item': i.nombre, 'puntos': 0, 'arrastre': 0.0, 'descuento': 0,
-                       'total': 0.0, 'meta': 0.0}
+                       'total': 0.0, 'meta': 0.0, 'metaEsperada': 0.0}
                 for i in items}
     for u in miembros:
         propias = [a for a in ausencias if a.funcionario_id == u.pk]
@@ -1455,9 +1528,6 @@ def matriz_equipo(request):
         pts = sum(f['puntos'] for f in filas)
         extra = sum(f['arrastre'] for f in filas)
         menos = sum(f['descuento'] for f in filas)
-        total = sum(f['total'] for f in filas)
-        meta = sum(f['meta'] for f in filas)
-        valor = M.cumplimiento(total, meta) if filas else 0
         for f in filas:
             fila = por_item[f['itemId']]
             fila['puntos'] += f['puntos']
@@ -1465,31 +1535,25 @@ def matriz_equipo(request):
             fila['descuento'] += f['descuento']
             fila['total'] += f['total']
             fila['meta'] += f['meta']
+            fila['metaEsperada'] += f['metaEsperada']
         equipo.append({
             'id': u.pk, 'nombre': P.nombre_visible(u), 'cargo': u.perfil.rol.nombre,
             'disponibilidad': round(factor * 100),
             'diasAusente': M.dias_ausente(u, desde, hasta, propias),
             'ausenteHoy': any(a.desde <= hoy <= a.hasta for a in propias),
-            'puntos': pts, 'arrastre': round(extra, 1), 'descuento': menos, 'total': round(total, 1),
-            'meta': round(meta, 1), 'cumplimiento': round(valor * 100),
-            'semaforo': M.semaforo(valor), 'items': filas,
+            'puntos': pts, 'arrastre': round(extra, 1), 'descuento': menos,
+            **M.totales(filas), 'items': filas,
             'felicitaciones': sum(1 for f in felicitaciones if f.funcionario_id == u.pk),
             'reclamos': sum(1 for r in reclamos if r.funcionario_id == u.pk),
         })
 
     items_equipo = []
     for fila in por_item.values():
-        valor = M.cumplimiento(fila['total'], fila['meta'])
-        items_equipo.append({**fila, 'arrastre': round(fila['arrastre'], 1), 'total': round(fila['total'], 1),
-                             'meta': round(fila['meta'], 1), 'cumplimiento': round(valor * 100),
-                             'semaforo': M.semaforo(valor)})
+        items_equipo.append({**fila, 'arrastre': round(fila['arrastre'], 1), **M.totales([fila])})
 
     total_pts = sum(f['puntos'] for f in items_equipo)
     total_arrastre = sum(f['arrastre'] for f in items_equipo)
     total_descuento = sum(f['descuento'] for f in items_equipo)
-    total_efectivo = sum(f['total'] for f in items_equipo)
-    total_meta = sum(f['meta'] for f in items_equipo)
-    avance = M.cumplimiento(total_efectivo, total_meta) if items_equipo else 0
     pcts = [m['cumplimiento'] for m in equipo]
     brecha = (max(pcts) - min(pcts)) if pcts else 0
     return JsonResponse({
@@ -1500,12 +1564,14 @@ def matriz_equipo(request):
         'trimestreAnterior': M.nombre_trimestre(*M.trimestre_anterior(anio, q)),
         'desde': desde.isoformat(), 'hasta': hasta.isoformat(),
         'trimestres': trimestres_disponibles(),
+        'trimestreCreado': Trimestre.objects.filter(anio=anio, numero=q).exists(),
+        'situacion': situacion_trimestre(anio, q),
         'grupo': {
             'puntos': total_pts, 'arrastre': round(total_arrastre, 1), 'descuento': total_descuento,
-            'total': round(total_efectivo, 1),
-            'meta': round(total_meta, 1), 'cumplimiento': round(avance * 100),
-            'semaforo': M.semaforo(avance), 'brecha': brecha,
-            'equilibrado': bool(pcts) and brecha <= 30 and min(pcts) >= M.AMARILLO * 100,
+            **M.totales(items_equipo), 'brecha': brecha,
+            # Equilibrio = avance parejo entre funcionarios. Ir atrasado es otra cosa: se informa aparte.
+            'equilibrado': bool(pcts) and brecha <= BRECHA_MAXIMA,
+            'bajoLoEsperado': sum(1 for m in equipo if m['semaforo'] != 'verde'),
             'conteo': {c: sum(1 for m in equipo if m['semaforo'] == c) for c in ('verde', 'amarillo', 'rojo')},
         },
         'items': items_equipo,
@@ -1610,6 +1676,7 @@ def felicitaciones(request):
     fecha = _leer_fecha_campo(datos, 'fecha')
     if fecha > timezone.localdate():
         raise ErrorApi('fecha_futura', 'fecha')
+    exigir_trimestre(fecha)
     emisor = leer_texto(datos, 'emisor', 150)
     motivo = leer_texto(datos, 'motivo')
     respaldo_tipo, referencia = leer_respaldo(datos)
@@ -1643,6 +1710,7 @@ def validar_reclamo(datos, user):
     fecha = _leer_fecha_campo(datos, 'fecha')
     if fecha > timezone.localdate():
         raise ErrorApi('fecha_futura', 'fecha')
+    exigir_trimestre(fecha)
     reclamante = leer_texto(datos, 'reclamante', 150)
     motivo = leer_texto(datos, 'motivo')
     if len(motivo) < 10:

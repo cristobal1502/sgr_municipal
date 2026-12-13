@@ -46,12 +46,15 @@
     }
     fDelegacion.value = String(datos.delegacion.id);
     fTrimestre.innerHTML = datos.trimestres.map((t) =>
-      `<option value="${t.valor}">${esc(t.nombre)} (${SGR.formatearFecha(t.desde).slice(0, 5)} – ${SGR.formatearFecha(t.hasta).slice(0, 5)})</option>`).join('');
+      `<option value="${t.valor}">${esc(t.nombre)} (${SGR.formatearFecha(t.desde).slice(0, 5)} – ${SGR.formatearFecha(t.hasta).slice(0, 5)})${t.situacion === 'Próximo' ? ' · próximo' : ''}</option>`).join('');
     fTrimestre.value = datos.trimestre;
     ausenciaBtn.hidden = felicitacionBtn.hidden = reclamoBtn.hidden = !datos.puedeGestionar;
 
+    $('avisoTrimestre').hidden = datos.trimestreCreado || datos.situacion === 'Cerrado';
+
     const g = datos.grupo;
     $('kAvance').innerHTML = sem(g.semaforo, `${g.cumplimiento}%`);
+    $('kEsperado').textContent = datos.situacion === 'Cerrado' ? 'trimestre cerrado' : `esperado a hoy: ${g.esperado}%`;
     $('kPuntos').textContent = `${g.total} / ${g.meta}`;
     $('kArrastre').textContent = [
       g.arrastre ? `incluye ${g.arrastre} de sobrante del ${datos.trimestreAnterior}` : '',
@@ -60,7 +63,8 @@
     $('kSemaforo').innerHTML = ['verde', 'amarillo', 'rojo']
       .map((c) => `${sem(c, String(g.conteo[c]))}`).join(' ');
     $('kEquilibrio').innerHTML = datos.equipo.length
-      ? `${g.equilibrado ? 'Equilibrado' : 'Desbalanceado'}<div class="nota-equilibrio">Brecha entre funcionarios: ${g.brecha} puntos porcentuales</div>`
+      ? `${g.equilibrado ? 'Equilibrado' : 'Desbalanceado'}<div class="nota-equilibrio">Brecha entre funcionarios: ${g.brecha} punto${g.brecha === 1 ? '' : 's'} porcentual${g.brecha === 1 ? '' : 'es'}<br>${
+          g.bajoLoEsperado ? `${g.bajoLoEsperado} de ${datos.equipo.length} bajo lo esperado` : 'Todos al día'}</div>`
       : '—';
 
     // Avance por ítem
@@ -69,7 +73,7 @@
         <div class="goal-top"><span class="goal-name">${esc(i.item)}</span>
           <span class="goal-figures"><b>${i.total}</b> / ${i.meta} pts${i.arrastre ? ` <span class="arrastre">(+${i.arrastre} sobrante)</span>` : ''}${i.descuento ? ` <span class="descuento">(−${i.descuento} reclamos)</span>` : ''} · ${sem(i.semaforo, i.cumplimiento + '%')}</span></div>
         <div class="meta-track"><div class="meta-fill ${i.semaforo}" style="width:${ancho(i.cumplimiento)}%"></div></div>
-        <div class="meta-escala"><span>0%</span><span>100%</span><span>${datos.tope}%</span></div>
+        <div class="meta-escala"><span>0%</span><span class="cien">100%</span><span>${datos.tope}%</span></div>
       </div>`).join('') : '<div class="empty-state">No hay ítems activos. Créalos en Administración → Ítems y metas.</div>';
 
     // Tabla por funcionario
@@ -133,7 +137,7 @@
     numero_invalido: ['Descuento no válido', 'Los puntos a descontar deben ser un número entre 1 y 5.']
   };
   function errorFormulario(err){
-    if(err.error === 'prohibido' || err.error === 'no_autenticado' || err.error === 'sin_conexion'){
+    if(err.error === 'prohibido' || err.error === 'trimestre_no_creado' || err.error === 'no_autenticado' || err.error === 'sin_conexion'){
       if(SGR.alertaComun(err)) return;
     }
     const [title, text] = TEXTOS[err.error] || ['No se pudo guardar', 'Revisa los datos e inténtalo nuevamente.'];

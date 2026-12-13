@@ -26,6 +26,7 @@ class BaseApi(TestCase):
     @classmethod
     def setUpTestData(cls):
         call_command('cargar_datos_iniciales', '--demo', verbosity=0)
+        Delegacion.objects.filter(codigo='DEL-004').update(activo=False)  # para probar una delegación inactiva
 
     def entrar(self, usuario, password='Demo1234!'):
         self.client.logout()
@@ -88,9 +89,9 @@ class Catalogos(BaseApi):
 
     def test_crear_delegacion_con_codigo_automatico(self):
         r = self.api('post', 'delegaciones/', {
-            'nombre': 'Nueva', 'direccion': 'Calle 1', 'comuna': 'Coquimbo', 'estado': 'Activo'})
+            'nombre': 'Nueva', 'direccion': 'Calle 1', 'comuna': 'La Serena', 'estado': 'Activo'})
         self.assertEqual(r.status_code, 201)
-        self.assertEqual(self.json(r)['codigo'], 'DEL-005')
+        self.assertEqual(self.json(r)['codigo'], 'DEL-007')
 
     def test_campos_requeridos_y_duplicados(self):
         r = self.api('post', 'delegaciones/', {'nombre': '', 'direccion': 'x', 'comuna': 'y'})
@@ -318,13 +319,13 @@ class Atenciones(BaseApi):
     def test_opciones_segun_alcance(self):
         self.entrar('juan.perez')
         op = self.json(self.api('get', 'opciones-atencion/'))
-        self.assertEqual([d['nombre'] for d in op['delegaciones']], ['Coquimbo Centro'])
+        self.assertEqual([d['nombre'] for d in op['delegaciones']], ['Centro'])
         self.assertEqual([r['nombre'] for r in op['responsables']], ['Juan Pérez'])
         self.assertNotIn('Ficha FIBE ', [s['nombre'] for s in op['subatenciones']])
         self.assertNotIn('Entrega de materiales', [s['nombre'] for s in op['subatenciones']])  # inactiva
         self.entrar_admin()
         op = self.json(self.api('get', 'opciones-atencion/'))
-        self.assertEqual(len(op['delegaciones']), 3)  # DEL-004 está inactiva
+        self.assertEqual(len(op['delegaciones']), 5)  # DEL-004 está inactiva
         self.assertNotIn('Ana Núñez', [r['nombre'] for r in op['responsables']])
 
     def test_sin_permiso_para_registrar(self):
@@ -528,7 +529,7 @@ class BusquedaAvanzada(BaseApi):
     def test_opciones_segun_alcance(self):
         self.entrar('juan.perez')
         op = self.json(self.api('get', 'busqueda/opciones/'))
-        self.assertEqual([d['nombre'] for d in op['delegaciones']], ['Coquimbo Centro'])
+        self.assertEqual([d['nombre'] for d in op['delegaciones']], ['Centro'])
         self.assertEqual([f['nombre'] for f in op['funcionarios']], ['Juan Pérez'])
         self.assertFalse(op['puedeExportar'])
         self.assertIn(2026, op['anios'])
@@ -536,7 +537,7 @@ class BusquedaAvanzada(BaseApi):
         self.assertIn('Entrega de materiales', [s['nombre'] for s in op['subatenciones']])
         self.entrar_admin()
         op = self.json(self.api('get', 'busqueda/opciones/'))
-        self.assertEqual(len(op['delegaciones']), 4)
+        self.assertEqual(len(op['delegaciones']), 6)
         self.assertEqual(sorted(f['nombre'] for f in op['funcionarios']),
                          ['Carla Tapia', 'Juan Pérez', 'María Rojas'])
         self.assertTrue(op['puedeExportar'])
@@ -897,7 +898,7 @@ class VistaEquipo(BaseApi):
     def test_alcance_y_validaciones(self):
         self.entrar('juan.perez')
         r = self.json(self.api('get', 'matriz/'))
-        self.assertEqual(r['delegacion']['nombre'], 'Coquimbo Centro')
+        self.assertEqual(r['delegacion']['nombre'], 'Centro')
         self.assertFalse(r['puedeGestionar'])
         d2 = Delegacion.objects.get(codigo='DEL-002').pk
         self.assertEqual(self.api('get', f'matriz/?delegacion={d2}').status_code, 403)
@@ -1043,12 +1044,12 @@ class DelegacionActiva(BaseApi):
         html = self.client.get(reverse('dashboard')).content.decode()
         self.assertIn('AT-001', html); self.assertIn('AT-002', html)
         self.assertIn('Todas las delegaciones', html)
-        d3 = Delegacion.objects.get(codigo='DEL-003')  # Tierras Blancas: solo AT-001
+        d3 = Delegacion.objects.get(codigo='DEL-003')  # La Pampa: solo AT-001
         r = self.elegir(d3.pk)
         self.assertRedirects(r, '/dashboard/', fetch_redirect_response=False)
         html = self.client.get(reverse('dashboard')).content.decode()
         self.assertIn('AT-001', html); self.assertNotIn('AT-002', html)
-        self.assertIn('Mostrando solo <strong>Tierras Blancas</strong>', html)
+        self.assertIn('Mostrando solo <strong>La Pampa</strong>', html)
         self.assertIn(f'data-delegacion-activa="{d3.pk}"', html)
         # «Todas» vuelve a mostrar todo
         self.elegir('')

@@ -56,6 +56,11 @@ const SGR = (() => {
         Swal.fire({ icon: 'error', title: 'Sin permiso',
           text: 'Tu rol no permite realizar esta acción.', confirmButtonColor: BTN });
         return true;
+      case 'trimestre_no_creado':
+        Swal.fire({ icon: 'warning', title: 'Trimestre no creado',
+          text: `El trimestre ${err.detalle} todavía no está creado, por eso no se puede registrar nada en esa fecha. Un administrador debe crearlo en Administración → Trimestres.`,
+          confirmButtonColor: BTN });
+        return true;
       case 'no_encontrado':
         Swal.fire({ icon: 'warning', title: 'Registro no encontrado',
           text: 'El registro ya no existe. Se recargarán los datos.', confirmButtonColor: BTN });

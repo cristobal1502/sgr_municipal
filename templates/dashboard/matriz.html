@@ -95,7 +95,7 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
       Configuraciones
     </a>
-    <div class="sidebar-foot">SGR Municipal · v2.4<br>Delegación Coquimbo</div>
+    <div class="sidebar-foot">SGR Municipal · v2.4<br>Municipalidad de La Serena</div>
   </nav>
 
   <main class="content content-wide">
@@ -117,14 +117,20 @@
       </div>
       <div class="spacer"></div>
       <div class="acciones">
+        {% if sgr_puede_trimestres %}<a class="btn-secondary" id="trimestreBtn" href="{% url 'administracion' 'trimestres' %}?nuevo=1">Nuevo trimestre</a>{% endif %}
         <button type="button" class="btn-secondary" id="ausenciaBtn" hidden>Registrar ausencia</button>
         <button type="button" class="btn-secondary" id="reclamoBtn" hidden>Registrar reclamo</button>
         <button type="button" class="btn-primary" id="felicitacionBtn" hidden>Registrar felicitación</button>
       </div>
     </div>
 
+    <p class="aviso-trimestre" id="avisoTrimestre" hidden>
+      Este trimestre no está creado: no se pueden registrar atenciones, felicitaciones ni reclamos hasta que exista.
+      {% if sgr_puede_trimestres %}<a href="{% url 'administracion' 'trimestres' %}?nuevo=1">Crearlo ahora</a>{% else %}Pide a un administrador que lo cree.{% endif %}
+    </p>
+
     <div class="kpi-strip" id="kpis">
-      <div class="kpi-cell"><span class="kpi-label">Avance grupal</span><span class="kpi-value" id="kAvance">—</span></div>
+      <div class="kpi-cell"><span class="kpi-label">Avance grupal</span><span class="kpi-value" id="kAvance">—</span><span class="kpi-nota" id="kEsperado"></span></div>
       <div class="kpi-cell"><span class="kpi-label">Puntos / meta del equipo</span><span class="kpi-value" id="kPuntos">—</span><span class="kpi-nota" id="kArrastre"></span></div>
       <div class="kpi-cell"><span class="kpi-label">Semáforo del equipo</span><span class="kpi-value" id="kSemaforo" style="font-size:15px;">—</span></div>
       <div class="kpi-cell"><span class="kpi-label">Equilibrio</span><span class="kpi-value" id="kEquilibrio" style="font-size:15px;">—</span></div>
@@ -141,7 +147,7 @@
     <div class="section">
       <div class="section-head">
         <h2>Cumplimiento por funcionario</h2>
-        <span class="meta">≥100% verde · 70–99% amarillo · &lt;70% rojo · metas ajustadas por ausencias</span>
+        <span class="meta">Según lo esperado a la fecha: verde al día · amarillo desde el 60% de lo esperado · rojo bajo eso</span>
       </div>
       <div class="table-scroll">
         <table class="history-table matriz-tabla">

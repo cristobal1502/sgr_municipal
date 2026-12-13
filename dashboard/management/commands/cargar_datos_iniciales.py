@@ -20,7 +20,7 @@ from dashboard.models import (
 ROLES = [
     ('Administrador', 'Configura el sistema, usuarios y catálogos.',
      ['Ver panel', 'Registrar actividades', 'Validar evidencias', 'Gestionar agenda',
-      'Gestionar usuarios', 'Administrar catálogos', 'Exportar informes'], 'Todas las delegaciones'),
+      'Gestionar usuarios', 'Administrar catálogos', 'Gestionar trimestres', 'Exportar informes'], 'Todas las delegaciones'),
     ('Coordinador del sistema', 'Supervisa metas, ponderaciones y reportes.',
      ['Ver panel', 'Gestionar agenda', 'Exportar informes'], 'Todas las delegaciones'),
     ('Delegado / Jefatura', 'Monitorea y asigna compromisos de su delegación.',
@@ -40,11 +40,15 @@ ROLES = [
      ['Ver panel', 'Registrar actividades'], 'Propio'),
 ]
 
+# Las seis delegaciones de la Municipalidad de La Serena (la dirección se completa en Administración)
+_DIR = 'Dirección por definir'
 DELEGACIONES = [
-    ('DEL-001', 'Coquimbo Centro', 'Av. Varela 1500', 'Coquimbo', True),
-    ('DEL-002', 'Las Compañías', 'Av. Estadio 3200', 'La Serena', True),
-    ('DEL-003', 'Tierras Blancas', 'Ruta D-43 Km 2', 'Coquimbo', True),
-    ('DEL-004', 'Guayacán', 'Calle Costanera 450', 'Coquimbo', False),
+    ('DEL-001', 'Centro', _DIR, 'La Serena', True),
+    ('DEL-002', 'Las Compañías', _DIR, 'La Serena', True),
+    ('DEL-003', 'La Pampa', _DIR, 'La Serena', True),
+    ('DEL-004', 'La Antena - La Florida', _DIR, 'La Serena', True),
+    ('DEL-005', 'Av. del Mar', _DIR, 'La Serena', True),
+    ('DEL-006', 'Rural', _DIR, 'La Serena', True),
 ]
 
 ITEMS = [
@@ -87,17 +91,17 @@ USUARIOS_DEMO = [
 _T, _F = OrganizacionComunitaria.TERRITORIAL, OrganizacionComunitaria.FUNCIONAL
 _SUB = OrganizacionComunitaria.SUBCATEGORIAS
 ORGANIZACIONES_DEMO = [
-    ('ORG-001', 'Junta de Vecinos Villa El Faro', _T, '', 'DEL-001', 'Coquimbo Centro', '+56 9 5555 1111', OrganizacionComunitaria.VERIFICADO,
+    ('ORG-001', 'Junta de Vecinos Villa El Faro', _T, '', 'DEL-001', 'Centro', '+56 9 5555 1111', OrganizacionComunitaria.VERIFICADO,
      (('Rosa Álvarez', '10.234.567-3', '+56 9 6001 4001'), ('Pedro Contreras', '11.345.678-7', '+56 9 6002 4002'), ('Lucía Rivas', '12.456.789-0', '+56 9 6003 4003'))),
     ('ORG-002', 'Junta de Vecinos Las Compañías Norte', _T, '', 'DEL-002', 'Las Compañías', '', OrganizacionComunitaria.PENDIENTE,
      (('Hernán Gómez', '13.567.890-2', '+56 9 6004 4004'), ('Marta Salinas', '14.678.901-3', '+56 9 6005 4005'), ('Jorge Pizarro', '15.789.012-3', '+56 9 6006 4006'))),
-    ('ORG-003', 'Club de Adulto Mayor Renacer', _F, _SUB[0], 'DEL-001', 'Coquimbo Oriente', '+56 9 5555 2222', OrganizacionComunitaria.PENDIENTE,
+    ('ORG-003', 'Club de Adulto Mayor Renacer', _F, _SUB[0], 'DEL-001', 'Centro Oriente', '+56 9 5555 2222', OrganizacionComunitaria.PENDIENTE,
      (('Rosa Álvarez', '10.234.567-3', '+56 9 6007 4007'), ('Elena Vega', '17.901.234-0', '+56 9 6008 4008'), ('Raúl Torres', '18.012.345-8', '+56 9 6009 4009'))),
-    ('ORG-004', 'Club Deportivo Tierras Blancas', _F, _SUB[1], 'DEL-003', 'Tierras Blancas', '+56 9 5555 3333', OrganizacionComunitaria.VERIFICADO,
+    ('ORG-004', 'Club Deportivo La Pampa', _F, _SUB[1], 'DEL-003', 'La Pampa', '+56 9 5555 3333', OrganizacionComunitaria.VERIFICADO,
      (('Pablo Rivera', '19.123.456-1', '+56 9 6010 4010'), ('Andrea Campos', '8.234.567-1', '+56 9 6011 4011'), ('Felipe Rojas', '9.345.678-5', '+56 9 6012 4012'))),
     ('ORG-005', 'Centro de Madres Esperanza', _F, _SUB[2], 'DEL-002', 'Las Compañías', '', OrganizacionComunitaria.PENDIENTE,
      (('Gloria Pizarro', '7.456.789-4', '+56 9 6013 4013'), ('Teresa Muñoz', '6.567.890-K', '+56 9 6014 4014'), ('Carmen Díaz', '5.678.901-4', '+56 9 6015 4015'))),
-    ('ORG-006', 'Comité de Seguridad Pasaje Los Aromos', _F, _SUB[3], 'DEL-003', 'Tierras Blancas', '', OrganizacionComunitaria.PENDIENTE,
+    ('ORG-006', 'Comité de Seguridad Pasaje Los Aromos', _F, _SUB[3], 'DEL-003', 'La Pampa', '', OrganizacionComunitaria.PENDIENTE,
      (('Sergio Olivares', '21.789.012-8', '+56 9 6016 4016'), ('Daniela Fuentes', '22.890.123-7', '+56 9 6017 4017'), ('Tomás Araya', '23.901.234-5', '+56 9 6018 4018'))),
 ]
 

@@ -1,5 +1,5 @@
 /* ============================================================
-   crud.js — motor genérico para los 6 mantenedores de Administración.
+   crud.js — motor genérico para los mantenedores de Administración.
    La entidad se toma de <body data-entidad="...">. Cada entidad se
    describe en ENTIDADES (campos y columnas). Los datos viven en la
    base de datos: se leen y escriben con la API (api.js).
@@ -8,7 +8,7 @@
 // Debe coincidir con dashboard/permisos.py (PERMISOS).
 const OPC_PERMISOS = [
   'Ver panel', 'Registrar actividades', 'Validar evidencias', 'Gestionar agenda',
-  'Gestionar usuarios', 'Administrar catálogos', 'Gestionar organizaciones', 'Exportar informes'
+  'Gestionar usuarios', 'Administrar catálogos', 'Gestionar trimestres', 'Gestionar organizaciones', 'Exportar informes'
 ];
 const OPC_ALCANCE = ['Propio', 'Delegación', 'Todas las delegaciones'];
 // Deben coincidir con OrganizacionComunitaria (dashboard/models.py).
@@ -79,6 +79,24 @@ const ENTIDADES = {
       { key: 'estado', label: 'Estado', tipo: 'estado' }
     ],
     columnas: ['codigo', 'nombre', 'descripcion', 'metaTrimestral', 'estado']
+  },
+
+  'trimestres': {
+    titulo: 'Trimestres',
+    subtitulo: 'Períodos de medición, comunes a todas las delegaciones. No se puede crear uno que ya terminó',
+    api: 'trimestres', nuevoLabel: 'Nuevo trimestre', singular: 'trimestre',
+    sinEditar: true,  // las fechas son fijas: se crea o se elimina (solo si no ha comenzado)
+    campos: [
+      { key: 'anio', label: 'Año', tipo: 'numero', min: new Date().getFullYear(), max: new Date().getFullYear() + 1, requerido: true },
+      { key: 'trimestre', label: 'Trimestre', tipo: 'opcion',
+        opciones: ['Q1 · enero a marzo', 'Q2 · abril a junio', 'Q3 · julio a septiembre', 'Q4 · octubre a diciembre'], requerido: true },
+      { key: 'nombre', label: 'Trimestre', tipo: 'texto', soloTabla: true },
+      { key: 'periodo', label: 'Fechas', tipo: 'texto', soloTabla: true },
+      { key: 'diasHabiles', label: 'Días hábiles', tipo: 'texto', soloTabla: true },
+      { key: 'situacion', label: 'Situación', tipo: 'texto', soloTabla: true },
+      { key: 'creadoPor', label: 'Creado por', tipo: 'texto', soloTabla: true }
+    ],
+    columnas: ['nombre', 'periodo', 'diasHabiles', 'situacion', 'creadoPor']
   },
 
   'tipos-atencion': {
@@ -169,6 +187,7 @@ const cancelModalBtn = document.getElementById('cancelModalBtn');
 const saveBtn = document.getElementById('saveBtn');
 const crudForm = document.getElementById('crudForm');
 
+const CAMPOS_FORM = CFG.campos.filter((c) => !c.soloTabla);  // los que se llenan en el formulario
 const campoDe = (key) => CFG.campos.find((c) => c.key === key);
 
 /* ---------- Alertas (un case por situación) ---------- */
@@ -242,6 +261,14 @@ function mostrarAlerta(caso, ctx = {}){
       return Swal.fire({ icon: 'warning', title: 'Usa Configuraciones',
         text: 'Para cambiar tu propia contraseña usa la opción Configuraciones.', confirmButtonColor: BTN });
 
+    case 'trimestre_pasado':
+      return Swal.fire({ icon: 'error', title: 'Ese trimestre ya pasó',
+        text: `${ctx.detalle} ya terminó. Solo puedes crear el trimestre en curso o los que vienen.`, confirmButtonColor: BTN });
+
+    case 'trimestre_iniciado':
+      return Swal.fire({ icon: 'warning', title: 'No se puede eliminar',
+        text: 'El trimestre ya comenzó. Solo se pueden eliminar los que aún no empiezan.', confirmButtonColor: BTN });
+
     case 'confirmar_eliminar':
       return Swal.fire({ icon: 'warning', title: `¿Eliminar ${CFG.singular}?`,
         text: 'Esta acción no se puede deshacer.', showCancelButton: true,
@@ -297,24 +324,17 @@ function manejarError(err){
     case 'correo_invalido':
     case 'telefono_invalido':
     case 'rut_repetido':
-      return Swal.fire({ icon: 'error', title: 'RUT repetido en la directiva',
-        text: 'Presidente, tesorero y secretario deben ser personas distintas: sus RUT no se pueden repetir.', confirmButtonColor: BTN });
-
     case 'rut_invalido':
-      return Swal.fire({ icon: 'error', title: 'RUT inválido',
-        text: `El RUT de «${etiqueta}» no es válido: revisa los números y el dígito verificador.`, confirmButtonColor: BTN });
-
     case 'nombre_invalido':
-      return Swal.fire({ icon: 'error', title: 'Nombre inválido',
-        text: `Escribe un nombre en «${etiqueta}», no solo números o símbolos.`, confirmButtonColor: BTN });
-
     case 'numero_invalido':
     case 'duplicado':
     case 'referencia_invalida':
     case 'texto_largo':
       return mostrarAlerta(err.error, { campo, maximo: err.detalle });
     case 'en_uso':
-      return mostrarAlerta('en_uso', { detalle: err.detalle });
+    case 'trimestre_pasado':
+    case 'trimestre_iniciado':
+      return mostrarAlerta(err.error, { detalle: err.detalle });
     case 'auto_eliminar':
     case 'auto_desactivar':
     case 'auto_rol':
@@ -393,9 +413,9 @@ function renderTabla(){
     <tr>
       ${CFG.columnas.map((k) => `<td>${celdaHtml(campoDe(k), f)}</td>`).join('')}
       ${SOLO_LECTURA ? '' : `<td class="row-actions">
-        <button class="btn-table" data-accion="editar" data-id="${f.id}">Editar</button>
+        ${CFG.sinEditar ? '' : `<button class="btn-table" data-accion="editar" data-id="${f.id}">Editar</button>`}
         ${extras.map((x) => `<button class="btn-table" data-accion="${x.accion}" data-id="${f.id}" title="${esc(x.ayuda || x.label)}">${esc(x.label)}</button>`).join('')}
-        <button class="btn-table danger" data-accion="eliminar" data-id="${f.id}">Eliminar</button>
+        ${f.puedeEliminar === false ? '' : `<button class="btn-table danger" data-accion="eliminar" data-id="${f.id}">Eliminar</button>`}
       </td>`}
     </tr>`).join('');
 
@@ -524,7 +544,7 @@ function abrirModal(id){
 
   crudForm.classList.toggle('crud-grid-3', CFG.columnasModal === 3);
   modalOverlay.querySelector('.modal').classList.toggle('modal-xl', CFG.columnasModal === 3);
-  crudForm.innerHTML = CFG.campos.map((c) => campoHtml(c, fila ? fila[c.key] : undefined, !fila)).join('');
+  crudForm.innerHTML = CAMPOS_FORM.map((c) => campoHtml(c, fila ? fila[c.key] : undefined, !fila)).join('');
   actualizarDependientes();
 
   modalOverlay.classList.add('open');
@@ -579,7 +599,7 @@ function cerrarModal(){
 
 function leerFormulario(){
   const datos = {};
-  CFG.campos.forEach((c) => {
+  CAMPOS_FORM.forEach((c) => {
     switch(c.tipo){
       case 'multiref':
         datos[c.key] = [...crudForm.querySelectorAll(`input[name="${c.key}"]:checked`)].map((i) => Number(i.value));
@@ -609,7 +629,7 @@ function leerFormulario(){
 /* Validación rápida en el navegador. Devuelve { caso, campo } o null.
    El servidor vuelve a validar todo (unicidad, referencias, permisos). */
 function validar(datos){
-  for(const c of CFG.campos){
+  for(const c of CAMPOS_FORM){
     const v = datos[c.key];
     if(c.tipo === 'directiva'){
       // RUT repetidos dentro de la misma directiva
@@ -722,4 +742,9 @@ nuevoLabel.textContent = CFG.nuevoLabel;
 tablaHead.innerHTML = '<tr>' +
   CFG.columnas.map((k) => `<th>${esc(campoDe(k).label)}</th>`).join('') +
   (SOLO_LECTURA ? '' : `<th style="width:${(CFG.accionesExtra || []).length ? 250 : 170}px;">Acciones</th>`) + '</tr>';
-cargarDatos();
+cargarDatos().then(() => {
+  // Con ?nuevo=1 (p. ej. desde la Matriz) se abre de inmediato el formulario.
+  if(SOLO_LECTURA || !new URLSearchParams(location.search).has('nuevo')) return;
+  history.replaceState(null, '', location.pathname);  // para que no se vuelva a abrir al recargar
+  abrirModal(null);
+});

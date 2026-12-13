@@ -14,17 +14,21 @@ Reglas:
     actividad se guarda con 0 puntos y se avisa al usuario para que se enfoque en los ítems más bajos.
   - Reclamos: cada reclamo que registra el Delegado descuenta sus puntos (1 a 5) del ítem indicado,
     en el trimestre de su fecha. El resultado de un ítem nunca baja de 0.
+  - Semáforo: compara el cumplimiento con lo ESPERADO A HOY (días hábiles transcurridos / días
+    hábiles del trimestre, sin contar las ausencias). Verde: igual o sobre lo esperado; amarillo:
+    desde el 60% de lo esperado; rojo: menos que eso. En un trimestre cerrado lo esperado es 100%.
 """
 import calendar
 import math
 from datetime import date, timedelta
 
 from django.db.models import Sum
+from django.utils import timezone
 
 from .models import Atencion, Ausencia, ItemMeta, Reclamo
 
 TOPE = 1.2                  # 120% de cumplimiento
-VERDE, AMARILLO = 1.0, 0.7  # semáforo: ≥100% verde, ≥70% amarillo, bajo eso rojo
+AMARILLO = 0.6              # semáforo: amarillo desde el 60% de lo esperado a hoy (verde desde el 100%)
 TRIMESTRES_ARRASTRE = 8     # cuántos trimestres hacia atrás se revisan para calcular el sobrante
 
 
@@ -81,6 +85,23 @@ def factor_disponibilidad(user, anio, q, ausencias=None):
     if not habiles:
         return 1.0
     return max(0, habiles - dias_ausente(user, desde, hasta, ausencias)) / habiles
+
+
+def esperado_a_hoy(user, anio, q, ausencias=None, hoy=None):
+    """Fracción de la meta que el funcionario debería llevar a la fecha (0 a 1): sus días hábiles
+    disponibles transcurridos (hoy incluido) sobre los de todo el trimestre."""
+    hoy = hoy or timezone.localdate()
+    desde, hasta = rango_trimestre(anio, q)
+    if hoy >= hasta:
+        return 1.0
+    if hoy < desde:
+        return 0.0
+    if ausencias is None:
+        ausencias = list(Ausencia.objects.filter(funcionario=user, desde__lte=hasta, hasta__gte=desde))
+    disponibles = dias_habiles(desde, hasta) - dias_ausente(user, desde, hasta, ausencias)
+    if disponibles <= 0:
+        return 1.0
+    return (dias_habiles(desde, hoy) - dias_ausente(user, desde, hoy, ausencias)) / disponibles
 
 
 def meta_ajustada(item, factor):
@@ -146,10 +167,12 @@ def cumplimiento(pts, meta):
     return pts / meta
 
 
-def semaforo(valor):
-    if valor >= VERDE:
+def semaforo(valor, esperado=1.0):
+    """Color según el cumplimiento y lo esperado a la fecha (ambos como fracción de la meta)."""
+    margen = 1e-9  # evita que un redondeo de coma flotante cambie el color justo en el límite
+    if valor >= esperado - margen:
         return 'verde'
-    if valor >= AMARILLO:
+    if valor >= esperado * AMARILLO - margen:
         return 'amarillo'
     return 'rojo'
 
@@ -191,6 +214,7 @@ def resumen_funcionario(user, anio, q, items=None, ausencias=None):
     """Puntos, sobrante recibido, meta y cumplimiento de cada ítem activo en un trimestre."""
     items = items if items is not None else list(ItemMeta.objects.filter(activo=True))
     factor = factor_disponibilidad(user, anio, q, ausencias)
+    esperado = esperado_a_hoy(user, anio, q, ausencias)
     desde, hasta = rango_trimestre(anio, q)
     por_item = dict(Atencion.objects.filter(responsable=user, ejecutada_el__range=(desde, hasta))
                     .order_by().values('item').annotate(t=Sum('puntaje')).values_list('item', 't'))
@@ -207,7 +231,8 @@ def resumen_funcionario(user, anio, q, items=None, ausencias=None):
         filas.append({'itemId': item.pk, 'item': item.nombre, 'puntos': pts, 'arrastre': extra,
                       'descuento': menos, 'total': round(total, 1), 'meta': meta,
                       'sobrante': round(max(0.0, total - meta), 1),
-                      'cumplimiento': round(valor * 100), 'semaforo': semaforo(valor),
+                      'metaEsperada': meta * esperado, 'esperado': round(esperado * 100),
+                      'cumplimiento': round(valor * 100), 'semaforo': semaforo(valor, esperado),
                       'enTope': total >= tope_puntos(meta)})
     return factor, filas
 
@@ -217,3 +242,12 @@ def items_mas_bajos(user, anio, q, excluir=None, cuantos=3):
     filas = [f for f in filas if f['itemId'] != excluir and not f['enTope']]
     filas.sort(key=lambda f: (f['cumplimiento'], f['item']))
     return [{'item': f['item'], 'cumplimiento': f['cumplimiento']} for f in filas[:cuantos]]
+
+
+def totales(filas):
+    """Suma filas de resumen_funcionario (de una o varias personas) en un solo resultado."""
+    total, meta = sum(f['total'] for f in filas), sum(f['meta'] for f in filas)
+    esperado = sum(f['metaEsperada'] for f in filas) / meta if meta else 1.0
+    valor = cumplimiento(total, meta) if filas else 0
+    return {'total': round(total, 1), 'meta': round(meta, 1), 'cumplimiento': round(valor * 100),
+            'esperado': round(esperado * 100), 'semaforo': semaforo(valor, esperado)}

@@ -174,17 +174,17 @@ class FormatoDeRespuestas(BaseApi):
 class Delegaciones(BaseApi):
     def test_crud_completo_como_administrador(self):
         self.entrar_admin()
-        r = self.client.post(API + 'delegaciones/', {'nombre': 'La Herradura', 'direccion': 'Costanera 100',
-                                                    'comuna': 'Coquimbo'}, format='json')
+        r = self.client.post(API + 'delegaciones/', {'nombre': 'Nueva Delegación', 'direccion': 'Calle 100',
+                                                    'comuna': 'La Serena'}, format='json')
         self.assertEqual(r.status_code, 201, r.content)
         nueva = r.json()
-        self.assertEqual((nueva['codigo'], nueva['estado']), ('DEL-005', 'Activo'))
+        self.assertEqual((nueva['codigo'], nueva['estado']), ('DEL-007', 'Activo'))
         url = API + f'delegaciones/{nueva["id"]}/'
-        self.assertEqual(self.client.get(url).json()['nombre'], 'La Herradura')
-        r = self.client.put(url, {'codigo': 'DEL-005', 'nombre': 'La Herradura Alta', 'direccion': 'Costanera 200',
-                                  'comuna': 'Coquimbo', 'estado': 'Inactivo'}, format='json')
+        self.assertEqual(self.client.get(url).json()['nombre'], 'Nueva Delegación')
+        r = self.client.put(url, {'codigo': 'DEL-007', 'nombre': 'Nueva Delegación Alta', 'direccion': 'Calle 200',
+                                  'comuna': 'La Serena', 'estado': 'Inactivo'}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual((r.json()['nombre'], r.json()['estado']), ('La Herradura Alta', 'Inactivo'))
+        self.assertEqual((r.json()['nombre'], r.json()['estado']), ('Nueva Delegación Alta', 'Inactivo'))
         self.assertEqual(self.client.delete(url).status_code, 204)
         self.assertFalse(Delegacion.objects.filter(pk=nueva['id']).exists())
 
@@ -285,7 +285,7 @@ class Organizaciones(BaseApi):
     def organizacion(self, **cambios):
         d = {'nombre': 'Club Deportivo El Faro', 'tipo': OrganizacionComunitaria.FUNCIONAL,
              'subcategoria': 'Organización Deportiva', 'delegacionId': self.delegacion('DEL-001').pk,
-             'sector': 'Coquimbo Centro', 'directiva': DIRECTIVA}
+             'sector': 'Centro', 'directiva': DIRECTIVA}
         d.update(cambios)
         return d
 

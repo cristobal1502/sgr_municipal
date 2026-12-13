@@ -12,11 +12,13 @@ PERMISOS = [
     'Gestionar agenda',
     'Gestionar usuarios',
     'Administrar catálogos',
+    'Gestionar trimestres',
     'Gestionar organizaciones',
     'Exportar informes',
 ]
 PERM_USUARIOS = 'Gestionar usuarios'
 PERM_CATALOGOS = 'Administrar catálogos'
+PERM_TRIMESTRES = 'Gestionar trimestres'  # crear los trimestres de medición (por defecto, solo el Administrador)
 PERM_REGISTRAR = 'Registrar actividades'
 PERM_VALIDAR = 'Validar evidencias'
 PERM_AGENDA = 'Gestionar agenda'
@@ -103,6 +105,6 @@ DASH_ADMINISTRATIVO = 'administrativo' # permisos mínimos: solo registra
 def tipo_dashboard(user):
     if user.is_superuser or tiene_permiso(user, PERM_USUARIOS):
         return DASH_ADMINISTRADOR
-    if any(tiene_permiso(user, p) for p in (PERM_CATALOGOS, PERM_VALIDAR, PERM_AGENDA, PERM_EXPORTAR)):
+    if any(tiene_permiso(user, p) for p in (PERM_CATALOGOS, PERM_TRIMESTRES, PERM_VALIDAR, PERM_AGENDA, PERM_EXPORTAR)):
         return DASH_SUPERVISOR
     return DASH_ADMINISTRATIVO

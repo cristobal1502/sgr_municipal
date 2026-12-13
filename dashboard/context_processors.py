@@ -1,5 +1,5 @@
 from .permisos import (
-    ALCANCE_TODAS, PERM_CATALOGOS, PERM_REGISTRAR, PERM_USUARIOS,
+    ALCANCE_TODAS, PERM_CATALOGOS, PERM_REGISTRAR, PERM_TRIMESTRES, PERM_USUARIOS,
     alcance_de, delegacion_activa, delegaciones_de, iniciales, nombre_visible, perfil_de, tiene_permiso,
 )
 
@@ -13,6 +13,7 @@ def sgr(request):
     perfil = perfil_de(user)
     puede_usuarios = tiene_permiso(user, PERM_USUARIOS)
     puede_catalogos = tiene_permiso(user, PERM_CATALOGOS)
+    puede_trimestres = tiene_permiso(user, PERM_TRIMESTRES)
 
     disponibles = list(delegaciones_de(user).filter(activo=True).order_by('nombre'))
     activa = delegacion_activa(request)
@@ -41,7 +42,8 @@ def sgr(request):
         'sgr_delegacion_todas': todas,
         'sgr_puede_usuarios': puede_usuarios,
         'sgr_puede_catalogos': puede_catalogos,
-        'sgr_puede_admin': puede_usuarios or puede_catalogos,
-        'sgr_admin_inicial': 'delegaciones' if puede_catalogos else 'usuarios',
+        'sgr_puede_trimestres': puede_trimestres,
+        'sgr_puede_admin': puede_usuarios or puede_catalogos or puede_trimestres,
+        'sgr_admin_inicial': 'delegaciones' if puede_catalogos else 'usuarios' if puede_usuarios else 'trimestres',
         'sgr_puede_registrar': tiene_permiso(user, PERM_REGISTRAR),
     }

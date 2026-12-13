@@ -72,6 +72,26 @@ class ItemMeta(models.Model):
         return f'{self.codigo} · {self.nombre}'
 
 
+class Trimestre(models.Model):
+    """Trimestre de medición, común a todas las delegaciones. Sus fechas salen del año y el número
+    (matriz.rango_trimestre), así dos trimestres no se pueden cruzar."""
+    anio = models.PositiveSmallIntegerField()
+    numero = models.PositiveSmallIntegerField()  # 1 a 4
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='trimestres_creados')
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-anio', '-numero']
+        constraints = [
+            models.UniqueConstraint(fields=['anio', 'numero'], name='trimestre_unico'),
+            models.CheckConstraint(condition=models.Q(numero__gte=1, numero__lte=4), name='trimestre_entre_1_y_4'),
+        ]
+
+    def __str__(self):
+        return f'Q{self.numero} {self.anio}'
+
+
 class TipoAtencion(models.Model):
     codigo = models.CharField(max_length=20, unique=True)
     nombre = models.CharField(max_length=120)
