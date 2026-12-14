@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/css/styles.css">
+<link rel="stylesheet" href="/static/css/styles.css?v=20261214">
 <script>try{if(localStorage.getItem('sgr.menu')==='contraido')document.documentElement.classList.add('sidebar-collapsed')}catch(e){}</script>
 </head>
 <body data-api="{% url 'api_raiz' %}" data-csrf="{{ csrf_token }}" data-login-url="{% url 'login' %}">
@@ -108,7 +108,7 @@
     <div class="page-heading">
       <div>
         <h1>Agenda colectiva <span class="heading-sub">(Tubo de trabajo)</span></h1>
-        <div class="subtitle">Cada atención ingresada entra al tubo y avanza por etapas hasta «Realizado». El punto se suma al aprobarse su evidencia</div>
+        <div class="subtitle">Cada atención entra al tubo y avanza por etapas. Suma su punto al aprobarse la evidencia</div>
       </div>
       <div class="tubo-acciones">
         <div class="vista-toggle" role="group" aria-label="Forma de ver el tubo">
@@ -147,6 +147,7 @@
             <option>Ingresado</option>
             <option>Pendiente</option>
             <option>En proceso</option>
+            <option>Por validar</option>
             <option>Realizado</option>
             <option value="Vencido">Vencidas</option>
           </select>
@@ -168,6 +169,7 @@
         <button type="button" class="summary-cell" data-etapa="Ingresado"><span class="summary-value" id="cIngresado">0</span><span class="summary-label">Ingresados</span></button>
         <button type="button" class="summary-cell" data-etapa="Pendiente"><span class="summary-value" id="cPendiente">0</span><span class="summary-label">Pendientes</span></button>
         <button type="button" class="summary-cell" data-etapa="En proceso"><span class="summary-value" id="cEnProceso">0</span><span class="summary-label">En proceso</span></button>
+        <button type="button" class="summary-cell" data-etapa="Por validar"><span class="summary-value" id="cPorValidar">0</span><span class="summary-label">Por validar</span></button>
         <button type="button" class="summary-cell" data-etapa="Realizado"><span class="summary-value" id="cRealizado">0</span><span class="summary-label">Realizados</span></button>
         <button type="button" class="summary-cell alert" data-etapa="Vencido"><span class="summary-value" id="cVencido">0</span><span class="summary-label">Vencidos</span></button>
       </div>
@@ -192,7 +194,7 @@
     </div>
 
     <div class="section" id="vistaTablero" hidden>
-      <p class="tablero-ayuda" id="tableroAyuda">Arrastra una tarjeta a otra columna para cambiar su etapa. Al llevarla a «Realizado» queda por validar: adjunta su evidencia para que sume el punto.</p>
+      <p class="tablero-ayuda" id="tableroAyuda">Arrastra una tarjeta a otra columna, o usa «Mover a…», para cambiar su etapa. Cuando la realices, llévala a «Por validar» y adjunta su evidencia: pasa a «Realizado» cuando la aprueban.</p>
       <div class="tubo-tablero" id="tablero"></div>
     </div>
 
@@ -201,10 +203,10 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/static/js/api.js"></script>
-<script src="/static/js/evidencias.js"></script>
-<script src="/static/js/agenda.js"></script>
-<script src="/static/js/layout.js"></script>
-<script src="/static/js/validacion.js"></script>
+<script src="/static/js/api.js?v=20261214"></script>
+<script src="/static/js/evidencias.js?v=20261214"></script>
+<script src="/static/js/agenda.js?v=20261214"></script>
+<script src="/static/js/layout.js?v=20261214"></script>
+<script src="/static/js/validacion.js?v=20261214"></script>
 </body>
 </html>

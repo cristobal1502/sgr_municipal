@@ -1201,7 +1201,11 @@ class AtencionOrganizacionYTubo(BaseApi):
         tubo = self.json(self.api('get', 'tubo/'))
         codigos = [a['codigo'] for a in tubo['actividades']]
         self.assertIn(prep['codigo'], codigos)
-        self.assertEqual((tubo['conteo']['Ingresado'], tubo['conteo']['Realizado']), (1, 2))  # + AT-002 demo
+        # la recién realizada espera en «Por validar»; en «Realizado» queda solo AT-002 (demo, ya aprobada)
+        self.assertEqual([tubo['conteo'][c] for c in ('Ingresado', 'Por validar', 'Realizado', 'Total')], [1, 1, 1, 3])
+        for columna, codigo in (('Por validar', hecha['codigo']), ('Realizado', 'AT-002')):
+            r = self.json(self.api('get', f'tubo/?etapa={columna}'))
+            self.assertEqual([a['codigo'] for a in r['actividades']], [codigo])
         self.assertTrue(tubo['puedeMover'])
 
     def test_mover_por_las_etapas(self):

@@ -836,6 +836,14 @@ def esta_vencida(a, hoy=None):
     return a.etapa != Atencion.REALIZADO and a.fecha_compromiso is not None and a.fecha_compromiso < hoy
 
 
+def columna_tubo(a):
+    """Columna del tubo: una realizada queda en «Por validar» hasta que se aprueba o se rechaza. Las que
+    no requieren validación (no suman puntaje) pasan directo a «Realizado»."""
+    if a.etapa == Atencion.REALIZADO and a.validacion in (Atencion.POR_VALIDAR, Atencion.CORRECCION):
+        return Atencion.POR_VALIDAR
+    return a.etapa
+
+
 def atenciones_visibles(user):
     qs = Atencion.objects.select_related('tipo', 'subatencion', 'delegacion', 'responsable', 'item', 'organizacion')
     qs = qs.prefetch_related('evidencias', 'validaciones')
@@ -1157,7 +1165,7 @@ def puede_mover_tubo(user):
 @require_http_methods(['GET'])
 def tubo(request):
     """Actividades del tubo según el alcance del rol. Filtros: delegacion, responsable, etapa
-    (incluye 'Vencido') y q. Devuelve también el conteo por etapa."""
+    (incluye 'Por validar' y 'Vencido') y q. Devuelve también el conteo por etapa."""
     user, params = request.user, request.GET
     qs = atenciones_visibles(user)
     delegacion = _leer_pk(params, 'delegacion')
@@ -1175,10 +1183,10 @@ def tubo(request):
 
     hoy = timezone.localdate()
     todas = list(qs.order_by('fecha_compromiso', 'fecha', 'id')[:1000])
-    conteo = {e: 0 for e, _ in Atencion.ETAPAS}
-    conteo['Vencido'] = 0
+    columnas = [e for e, _ in Atencion.ETAPAS] + [Atencion.POR_VALIDAR]
+    conteo = {'Total': len(todas), 'Vencido': 0, **{c: 0 for c in columnas}}
     for a in todas:
-        conteo[a.etapa] += 1
+        conteo[columna_tubo(a)] += 1
         if esta_vencida(a, hoy):
             conteo['Vencido'] += 1
 
@@ -1186,15 +1194,15 @@ def tubo(request):
     if etapa == 'Vencido':
         todas = [a for a in todas if esta_vencida(a, hoy)]
     elif etapa:
-        if etapa not in dict(Atencion.ETAPAS):
+        if etapa not in columnas:
             raise ErrorApi('referencia_invalida', 'etapa')
-        todas = [a for a in todas if a.etapa == etapa]
+        todas = [a for a in todas if columna_tubo(a) == etapa]
 
     responsables = (User.objects.filter(pk__in=atenciones_visibles(user).values('responsable'))
                     .order_by('first_name', 'last_name', 'username'))
     return JsonResponse({
         'actividades': [serializar_atencion(a, user) for a in todas],
-        'conteo': {**conteo, 'Total': sum(conteo[e] for e, _ in Atencion.ETAPAS)},
+        'conteo': conteo,
         'etapas': [e for e, _ in Atencion.ETAPAS],
         'responsables': [{'id': u.pk, 'nombre': P.nombre_visible(u)} for u in responsables],
         'delegaciones': [{'id': d.pk, 'nombre': d.nombre} for d in P.delegaciones_de(user).order_by('nombre')],

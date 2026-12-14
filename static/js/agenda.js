@@ -3,15 +3,19 @@
    Cada atención ingresada entra al tubo. Dos vistas:
      · Lista: tabla con un selector de etapa por fila.
      · Tablero: columnas por etapa; las tarjetas se arrastran.
-   Llevar una actividad a «Realizado» la marca como ejecutada en el
-   servidor y la deja por validar. «Vencido» no es una
-   etapa que se elija: es una actividad no realizada con el plazo pasado.
+   Llevar una actividad a «Por validar» la marca como realizada en el
+   servidor; pasa a la columna «Realizado» cuando se aprueba (o se
+   rechaza) su evidencia. «Vencido» no es una etapa que se elija: es una
+   actividad no realizada con el plazo pasado.
    ============================================================ */
 (() => {
   const BTN = 'var(--red-primary)';
   const esc = SGR.esc;
   const $ = (id) => document.getElementById(id);
   const ETAPAS = ['Ingresado', 'Pendiente', 'En proceso', 'Realizado'];
+  // «Por validar» es una realizada que espera la revisión de su evidencia (igual que columna_tubo en el servidor)
+  const columnaDe = (a) => a.etapa === 'Realizado' && ['Por validar', 'Corrección solicitada'].includes(a.validacion)
+    ? 'Por validar' : a.etapa;
   const CLAVE_VISTA = 'sgr.tubo.vista';
 
   const f = { delegacion: $('filtroDelegacion'), responsable: $('filtroResponsable'), etapa: $('filtroEtapa'), texto: $('filtroTexto') };
@@ -29,7 +33,8 @@
     ? `<span class="due-note">Realizada ${SGR.formatearFecha(a.ejecutadaEl)}</span>` : a.fechaCompromiso
     ? `<span class="${a.vencido ? 'due-note vencido' : 'due-note'}">${a.vencido ? 'Venció ' : 'Hasta '}${SGR.formatearFecha(a.fechaCompromiso)}</span>`
     : '<span class="due-note">Sin plazo</span>';
-  const puntaje = (a) => a.etapa === 'Realizado' ? SGREvidencias.resumen(a) : '';
+  // «Por validar» ya lo dice la columna; sí se avisa cuando falta la evidencia o hay que corregir
+  const puntaje = (a) => a.etapa !== 'Realizado' || (a.validacion === 'Por validar' && a.evidencias) ? '' : SGREvidencias.resumen(a);
 
   /* ---------- Carga ---------- */
   async function cargar(){
@@ -65,6 +70,7 @@
     $('cIngresado').textContent = c['Ingresado'] || 0;
     $('cPendiente').textContent = c['Pendiente'] || 0;
     $('cEnProceso').textContent = c['En proceso'] || 0;
+    $('cPorValidar').textContent = c['Por validar'] || 0;
     $('cRealizado').textContent = c['Realizado'] || 0;
     $('cVencido').textContent = c['Vencido'] || 0;
     document.querySelectorAll('#resumen .summary-cell').forEach((b) =>
@@ -78,7 +84,7 @@
   /* ---------- Vista lista ---------- */
   function selectorEtapa(a){
     if(!datos.puedeMover || a.etapa === 'Realizado'){
-      return `<span class="badge ${claseEtapa(a)}"><span class="dot"></span>${a.vencido ? `Vencido · ${esc(a.etapa)}` : esc(a.etapa)}</span> ${puntaje(a)}<div class="evi-accion">${SGREvidencias.boton(a)}</div>`;
+      return `<span class="badge ${claseEtapa(a)}"><span class="dot"></span>${a.vencido ? `Vencido · ${esc(a.etapa)}` : esc(columnaDe(a))}</span> ${puntaje(a)}<div class="evi-accion">${SGREvidencias.boton(a)}</div>`;
     }
     return `<select class="etapa-select ${a.vencido ? 'vencido' : ''}" data-mover="${a.id}" aria-label="Etapa de ${esc(a.codigo)}">
       ${ETAPAS.map((e) => `<option ${e === a.etapa ? 'selected' : ''}>${e}</option>`).join('')}
@@ -105,13 +111,15 @@
   });
 
   /* ---------- Vista tablero (canvas) ---------- */
-  const COLUMNAS = [...ETAPAS, 'Vencido'];
-  const enColumna = (a, col) => col === 'Vencido' ? a.vencido : (!a.vencido && a.etapa === col);
+  const COLUMNAS = ['Ingresado', 'Pendiente', 'En proceso', 'Por validar', 'Realizado', 'Vencido'];
+  const enColumna = (a, col) => col === 'Vencido' ? a.vencido : (!a.vencido && columnaDe(a) === col);
+  // Soltarla en «Por validar» o en «Realizado» es lo mismo: queda realizada y espera la revisión
+  const etapaAlSoltar = (col) => ({ 'Por validar': 'Realizado', 'Vencido': '' })[col] ?? col;
 
   function tarjeta(a){
     const arrastrable = datos.puedeMover && a.etapa !== 'Realizado';
     return `<article class="tarjeta ${a.vencido ? 'vencida' : ''}" data-id="${a.id}" ${arrastrable ? 'draggable="true" tabindex="0"' : ''}
-        aria-label="${esc(a.codigo)}, ${esc(a.etapa)}">
+        aria-label="${esc(a.codigo)}, ${esc(columnaDe(a))}">
       <div class="tarjeta-top"><span class="code-cell">${esc(a.codigo)}</span>${puntaje(a)}</div>
       <div class="tarjeta-quien">${quien(a)}</div>
       <div class="tarjeta-que">${esc(a.tipoNombre)} · ${esc(a.subNombre)}</div>
@@ -119,7 +127,7 @@
       ${a.vencido ? `<div class="tarjeta-etapa">Etapa: ${esc(a.etapa)}</div>` : ''}
       <div class="evi-accion">${SGREvidencias.boton(a)}</div>
       ${arrastrable ? `<select class="tarjeta-mover" data-mover="${a.id}" aria-label="Mover ${esc(a.codigo)} a otra etapa">
-          <option value="">Mover a…</option>${ETAPAS.filter((e) => e !== a.etapa).map((e) => `<option>${e}</option>`).join('')}
+          <option value="">Mover a…</option>${ETAPAS.filter((e) => e !== a.etapa).map((e) => `<option value="${e}">${e === 'Realizado' ? 'Realizada' : e}</option>`).join('')}
         </select>` : ''}
     </article>`;
   }
@@ -129,8 +137,8 @@
       const lista = datos.actividades.filter((a) => enColumna(a, col));
       return `<section class="columna ${col === 'Vencido' ? 'columna-vencida' : ''}" data-columna="${col}">
         <header><h3>${col === 'Vencido' ? 'Vencidas' : col}</h3><span class="contador">${lista.length}</span></header>
-        ${col === 'Vencido' ? '<p class="columna-nota">Plazo pasado y sin realizar</p>' : ''}
-        <div class="columna-cuerpo" data-soltar="${col === 'Vencido' ? '' : col}">
+        ${({ 'Vencido': '<p class="columna-nota">Plazo pasado y sin realizar</p>', 'Por validar': '<p class="columna-nota">Realizada, espera la revisión</p>' })[col] || ''}
+        <div class="columna-cuerpo" data-soltar="${etapaAlSoltar(col)}">
           ${lista.map(tarjeta).join('') || '<p class="columna-vacia">Sin actividades</p>'}
         </div>
       </section>`;

@@ -1,10 +1,13 @@
 /* ============================================================
    layout.js — partes comunes de todas las pantallas:
-   1) botón para contraer el menú lateral a solo íconos (la preferencia
-      se guarda en el navegador; la clase se aplica antes de pintar con
-      un script corto en el <head>);
+   1) botón del menú lateral: en computador lo contrae a solo íconos (la
+      preferencia se guarda en el navegador; la clase se aplica antes de
+      pintar con un script corto en el <head>) y en teléfono lo abre y lo
+      cierra sobre la página;
    2) selector de delegación de la barra superior (la elección se guarda
-      en la sesión del servidor, así todas las pantallas la respetan).
+      en la sesión del servidor, así todas las pantallas la respetan);
+   3) tablas en teléfono: cada fila se muestra como una ficha, y cada dato
+      lleva el nombre de su columna (data-label, lo usa styles.css).
    ============================================================ */
 (() => {
   const CLAVE = 'sgr.menu';
@@ -33,10 +36,33 @@
     }
   }
 
-  aplicar(raiz.classList.contains('sidebar-collapsed'));
+  /* ---------- Teléfono: el menú se abre sobre la página ---------- */
+  const telefono = window.matchMedia('(max-width: 880px)');
+  const menu = document.getElementById('menuLateral');
+
+  function abrirMenu(abierto){
+    raiz.classList.toggle('menu-abierto', abierto);
+    if(!boton) return;
+    boton.setAttribute('aria-expanded', String(abierto));
+    boton.setAttribute('aria-label', abierto ? 'Cerrar menú' : 'Abrir menú');
+    boton.title = abierto ? 'Cerrar menú' : 'Abrir menú';
+  }
+  function segunPantalla(){
+    abrirMenu(false);
+    if(!telefono.matches) aplicar(raiz.classList.contains('sidebar-collapsed'));
+  }
+  segunPantalla();
+  telefono.addEventListener('change', segunPantalla);
+  document.addEventListener('click', (e) => {
+    if(raiz.classList.contains('menu-abierto') && !menu.contains(e.target) && !boton.contains(e.target)) abrirMenu(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if(e.key === 'Escape' && raiz.classList.contains('menu-abierto')){ abrirMenu(false); boton.focus(); }
+  });
 
   if(boton){
     boton.addEventListener('click', () => {
+      if(telefono.matches){ abrirMenu(!raiz.classList.contains('menu-abierto')); return; }
       const contraido = !raiz.classList.contains('sidebar-collapsed');
       aplicar(contraido);
       try { localStorage.setItem(CLAVE, contraido ? 'contraido' : 'expandido'); } catch(e) { /* sin almacenamiento: solo dura esta página */ }
@@ -77,5 +103,20 @@
   menu.addEventListener('submit', (e) => {
     opciones().forEach((o) => o.classList.toggle('activa', o === e.submitter));
     boton.classList.add('cargando');
+  });
+})();
+
+/* ---------- Tablas en teléfono ---------- */
+(() => {
+  // La Matriz se lee cruzando filas y columnas: esa se mantiene como tabla y se desliza hacia el lado.
+  document.querySelectorAll('.history-table:not(.matriz-tabla)').forEach((tabla) => {
+    function rotular(){
+      const titulos = [...tabla.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+      tabla.querySelectorAll('tbody tr').forEach((fila) => {
+        [...fila.cells].forEach((celda, i) => { if(celda.colSpan === 1) celda.dataset.label = titulos[i] || ''; });
+      });
+    }
+    rotular();
+    new MutationObserver(rotular).observe(tabla, { childList: true, subtree: true });
   });
 })();
