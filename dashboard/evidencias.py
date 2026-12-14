@@ -286,6 +286,22 @@ FILTROS_HISTORIAL = {
 HISTORIAL_POR_PAGINA = 10
 
 
+def leer_filtro(params):
+    filtro = params.get('filtro') or 'todas'
+    if filtro not in FILTROS_HISTORIAL:
+        raise ErrorApi('referencia_invalida', 'filtro')
+    return filtro
+
+
+def solo_mias(qs, user, params):
+    return qs.filter(responsable=user) if params.get('mias') == '1' else qs
+
+
+def filtrar(qs, user, params):
+    """Los mismos filtros del historial, para la API REST (la usa la app móvil)."""
+    return FILTROS_HISTORIAL[leer_filtro(params)](solo_mias(qs, user, params))
+
+
 # ------------------------------------------------------------------ API web
 @api_login_requerido
 @con_errores
@@ -326,11 +342,8 @@ def historial(request):
     """Pestaña «Historial de atenciones»: las visibles para el usuario, por filtro y página.
     Con mias=1, solo aquellas en que es el responsable."""
     qs = atenciones_visibles(request.user)
-    if request.GET.get('mias') == '1':
-        qs = qs.filter(responsable=request.user)
-    filtro = request.GET.get('filtro') or 'todas'
-    if filtro not in FILTROS_HISTORIAL:
-        raise ErrorApi('referencia_invalida', 'filtro')
+    filtro = leer_filtro(request.GET)
+    qs = solo_mias(qs, request.user, request.GET)
     conteo = {nombre: f(qs).count() for nombre, f in FILTROS_HISTORIAL.items()}
     total = conteo[filtro]
     paginas = max(1, -(-total // HISTORIAL_POR_PAGINA))

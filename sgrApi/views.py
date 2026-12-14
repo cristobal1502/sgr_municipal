@@ -15,7 +15,9 @@ Reparto del trabajo (2 personas):
 """
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse, extend_schema, extend_schema_view
+from drf_spectacular.utils import (
+    OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view,
+)
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
@@ -199,7 +201,10 @@ EJ_ATENCION = {'solicitante': 'Rosa Álvarez', 'rut': '10.234.567-3', 'telefono'
                     'fechas de semanas abiertas (hasta el lunes siguiente). El punto se suma solo cuando un '
                     'verificador aprueba la evidencia (tope 120% del ítem). Al editar: no se puede devolver una Ejecutada a Preparación (409) ni '
                     'editar una de semana cerrada (409). El trimestre de la fecha debe estar creado (409).'),
-    extra={'nota_borrar': 'Solo si su semana no está cerrada y ningún verificador la ha revisado (409 en otro caso).',
+    extra={'list': {'parameters': [
+               OpenApiParameter('mias', str, description='1: solo aquellas en que eres responsable.'),
+               OpenApiParameter('filtro', str, enum=list(EV.FILTROS_HISTORIAL), description='Por defecto, todas.')]},
+           'nota_borrar': 'Solo si su semana no está cerrada y ningún verificador la ha revisado (409 en otro caso).',
            'e409_update': _error('Semana cerrada, o se intentó devolver una Ejecutada a Preparación.',
                                  ('semana_cerrada', 'fecha', '2026-11-16'),
                                  ('ya_ejecutada', 'estado', 'Una actividad ejecutada no puede volver a Preparación.'),
@@ -216,7 +221,10 @@ class AtencionViewSet(BaseViewSet):
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):  # generación del esquema (sin usuario real)
             return Atencion.objects.none()
-        return reglas.atenciones_visibles(self.request.user)
+        qs = reglas.atenciones_visibles(self.request.user)
+        if self.action == 'list':
+            qs = EV.filtrar(qs, self.request.user, self.request.query_params)
+        return qs
 
     def perform_destroy(self, atencion):
         limite = reglas.limite_ingreso(atencion.fecha)
@@ -254,6 +262,30 @@ class AtencionViewSet(BaseViewSet):
         if evidencia is None:
             raise NotFound
         return EV.respuesta_archivo(evidencia)
+
+    @extend_schema(tags=['Atenciones'], summary='Ver la revisión de una atención',
+                   description='Sus evidencias, las decisiones con su observación y qué puede hacer ahora el usuario.',
+                   responses={200: S.RevisionSerializer, 401: E401, 404: E404})
+    @action(detail=True, methods=['get'], url_path='revision')
+    def revision(self, request, pk=None):
+        return Response(S.RevisionSerializer(EV.detalle(request.user, self.get_object().pk)).data)
+
+    @extend_schema(tags=['Atenciones'], summary='Marcar como realizada',
+                   description='Pasa una atención de Preparación a Ejecutada y la deja por validar. Requiere '
+                               '«Registrar actividades».',
+                   request=S.EjecutarSerializer,
+                   responses={200: S.AtencionSerializer, 401: E401, 403: E403, 404: E404,
+                              400: _error('Fecha inválida.', ('fecha_futura', 'fecha', ''),
+                                          ('semana_cerrada', 'fecha', '2026-11-16')),
+                              409: _error('Ya estaba realizada, o falta crear el trimestre.', ('ya_ejecutada', None, ''),
+                                          ('trimestre_no_creado', 'fecha', 'Q1 2027'))})
+    @action(detail=True, methods=['post'], url_path='ejecutar')
+    def ejecutar(self, request, pk=None):
+        datos = request.data if isinstance(request.data, dict) else {}
+        alerta = reglas.ejecutar(request.user, self.get_object().pk, datos.get('fecha'))
+        atencion = self.get_queryset().get(pk=pk)
+        atencion.alerta = alerta
+        return Response(self.get_serializer(atencion).data)
 
     @extend_schema(tags=['Atenciones'], summary='Corregir o apelar: reenviar a revisión',
                    description='Para una atención rechazada o en corrección. Lo hace el responsable o quien la '

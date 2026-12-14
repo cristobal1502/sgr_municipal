@@ -169,7 +169,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     'TITLE': 'SGR Municipal — API REST',
     'DESCRIPTION': (
-        'API RESTful del Sistema de Gestión Territorial Municipal.\n\n'
+        'API RESTful del Sistema de Gestión de Resultados (SGR) de la Municipalidad de La Serena.\n\n'
         '**Cómo probarla:** 1) `POST /api/v1/token/` con usuario y contraseña; '
         '2) copia el valor de `access`; 3) botón **Authorize** y pégalo. El token dura 15 minutos '
         '(renuévalo con `/api/v1/token/refresh/`).\n\n'

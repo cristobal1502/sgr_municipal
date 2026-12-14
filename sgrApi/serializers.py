@@ -398,6 +398,30 @@ class EvidenciaSerializer(serializers.Serializer):
     subidaEl = serializers.CharField(read_only=True)
 
 
+class ValidacionSerializer(serializers.Serializer):
+    resultado = serializers.CharField()
+    observacion = serializers.CharField(allow_blank=True)
+    fecha = serializers.CharField()
+    verificador = serializers.CharField()
+    respuesta = serializers.CharField(allow_blank=True, help_text='Lo que respondió el funcionario al reenviarla.')
+    descripcionAnterior = serializers.CharField(allow_blank=True)
+    respondidaPor = serializers.CharField(allow_blank=True)
+    respondidaEl = serializers.CharField(allow_blank=True)
+
+
+class RevisionSerializer(serializers.Serializer):
+    evidencias = EvidenciaSerializer(many=True)
+    historial = ValidacionSerializer(many=True, help_text='Decisiones, de la más reciente a la más antigua.')
+    puedeSubir = serializers.BooleanField(help_text='El usuario puede adjuntar evidencias ahora.')
+    puedeReenviar = serializers.BooleanField(help_text='El usuario puede corregir o apelar ahora.')
+    puedeValidar = serializers.BooleanField(help_text='El usuario puede aprobar, pedir corrección o rechazar ahora.')
+    maxMb = serializers.IntegerField(help_text='Tamaño máximo por archivo.')
+
+
+class EjecutarSerializer(serializers.Serializer):
+    fecha = serializers.DateField(required=False, help_text='Día en que se realizó. Por defecto, hoy.')
+
+
 class ReenviarSerializer(serializers.Serializer):
     respuesta = serializers.CharField(max_length=500, help_text='Qué se corrigió, o por qué se apela.')
     descripcion = serializers.CharField(required=False, min_length=10,

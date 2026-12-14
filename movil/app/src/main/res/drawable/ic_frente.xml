@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ficha con un visto bueno: una actividad con su evidencia aprobada. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M38,32h32a4,4 0 0 1 4,4v38a4,4 0 0 1 -4,4h-32a4,4 0 0 1 -4,-4v-38a4,4 0 0 1 4,-4z" />
+    <path android:strokeColor="#C41230" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M44,56l7,7l14,-15" />
+</vector>

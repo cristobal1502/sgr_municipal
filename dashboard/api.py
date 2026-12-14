@@ -1126,19 +1126,24 @@ def marcar_ejecutada(pk, dia):
     return alerta
 
 
+def ejecutar(user, pk, fecha=None):
+    """Marca como realizada una actividad que el usuario puede ver. Devuelve la alerta del tope.
+    La usan la API web y la API REST (sgrApi)."""
+    atencion = atenciones_visibles(user).filter(pk=pk).first()
+    if atencion is None:
+        raise ErrorApi('no_encontrado', status=404)
+    if atencion.estado == Atencion.EJECUTADA:
+        raise ErrorApi('ya_ejecutada', status=409)
+    return marcar_ejecutada(pk, _fecha_ejecucion(fecha, atencion))
+
+
 @api_login_requerido
 @con_errores
 @require_http_methods(['POST'])
 def ejecutar_atencion(request, pk):
     """Marca como ejecutada una actividad registrada en preparación. Suma cuando se apruebe su evidencia."""
     exigir(request, P.PERM_REGISTRAR)
-    atencion = atenciones_visibles(request.user).filter(pk=pk).first()
-    if atencion is None:
-        raise ErrorApi('no_encontrado', status=404)
-    if atencion.estado == Atencion.EJECUTADA:
-        raise ErrorApi('ya_ejecutada', status=409)
-    dia = _fecha_ejecucion(leer_json(request).get('fecha'), atencion)
-    alerta = marcar_ejecutada(pk, dia)
+    alerta = ejecutar(request.user, pk, leer_json(request).get('fecha'))
     return JsonResponse({**serializar_atencion(atenciones_visibles(request.user).get(pk=pk), request.user), 'alerta': alerta})
 
 

@@ -376,13 +376,15 @@ class Archivos(BaseEvidencias):
         self.assertCaso(self.subir(self.pk), 409, 'ya_validada')
 
 
-class ApiRest(BaseEvidencias):
+class BaseRest(BaseEvidencias):
     def rest(self, usuario):
         cliente = APIClient()
         r = cliente.post('/api/v1/token/', {'username': usuario, 'password': 'Demo1234!'}, format='json')
         cliente.credentials(HTTP_AUTHORIZATION='Bearer ' + r.json()['access'])
         return cliente
 
+
+class ApiRest(BaseRest):
     def test_ciclo_por_la_api(self):
         juan, laura, diego = self.rest('juan.perez'), self.rest('laura.mena'), self.rest('diego.vera')
         self.entrar('juan.perez')
@@ -417,6 +419,45 @@ class ApiRest(BaseEvidencias):
         r = juan.put(url, self.datos(), format='json')
         self.assertEqual((r.status_code, r.json()['error']), (409, 'ya_validada'))
         self.assertEqual(juan.delete(url).status_code, 409)
+
+
+class AppMovil(BaseRest):
+    """El recorrido de la app: ver mis compromisos, marcarlos como realizados, subir la foto y corregir."""
+
+    def test_compromiso_de_principio_a_fin(self):
+        juan, laura = self.rest('juan.perez'), self.rest('laura.mena')
+        self.entrar('juan.perez')
+        a = juan.post('/api/v1/atenciones/', self.datos(estado='Preparación'), format='json').json()
+        url = f"/api/v1/atenciones/{a['id']}/"
+
+        def ids(filtro):
+            return [x['id'] for x in juan.get(f'/api/v1/atenciones/?mias=1&filtro={filtro}').json()['results']]
+        self.assertIn(a['id'], ids('pendientes'))
+        self.assertFalse(juan.get(url + 'revision/').json()['puedeSubir'])
+        r = juan.post(url + 'ejecutar/', {}, format='json')
+        self.assertEqual((r.status_code, r.json()['estado'], r.json()['validacion']), (200, 'Ejecutada', 'Por validar'))
+        self.assertEqual(juan.post(url + 'ejecutar/', {}, format='json').json()['error'], 'ya_ejecutada')
+        self.assertIn(a['id'], ids('sin_evidencia'))
+        juan.post(url + 'evidencias/', {'archivo': SimpleUploadedFile('f.png', PNG)}, format='multipart')
+        self.assertIn(a['id'], ids('por_validar'))
+        laura.post(url + 'validar/', {'resultado': 'Corrección solicitada', 'observacion': 'Foto borrosa.'}, format='json')
+        self.assertIn(a['id'], ids('por_corregir'))
+        rev = juan.get(url + 'revision/').json()
+        self.assertEqual((rev['historial'][0]['observacion'], len(rev['evidencias']), rev['puedeReenviar'], rev['puedeValidar']),
+                         ('Foto borrosa.', 1, True, False))
+        self.assertNotIn('atencion', rev)  # no entrega RUT ni teléfono del vecino
+        self.assertEqual(juan.get('/api/v1/atenciones/?filtro=x').status_code, 400)
+
+    def test_solo_lo_que_puede_ver(self):
+        juan, diego = self.rest('juan.perez'), self.rest('diego.vera')
+        self.entrar('juan.perez')
+        a = juan.post('/api/v1/atenciones/', self.datos(estado='Preparación'), format='json').json()
+        url = f"/api/v1/atenciones/{a['id']}/"
+        self.assertEqual(diego.get(url + 'revision/').status_code, 404)
+        self.assertEqual(diego.post(url + 'ejecutar/', {}, format='json').status_code, 404)
+        laura = self.rest('laura.mena')  # la ve por su delegación, pero no es suya
+        self.assertEqual(laura.get(url + 'revision/').status_code, 200)
+        self.assertNotIn(a['id'], [x['id'] for x in laura.get('/api/v1/atenciones/?mias=1').json()['results']])
 
 
 class DatosExistentes(BaseEvidencias):
